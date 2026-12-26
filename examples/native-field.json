@@ -1,0 +1,29 @@
+{
+  "protocol": "Quhash/1",
+  "profile": "field",
+  "device": "C++ CPU / full",
+  "table_bytes": 1073741824,
+  "setup_s": 115.118880511,
+  "batch_size": 4096,
+  "samples_s": [
+    0.13886217,
+    0.087787717,
+    0.086680964,
+    0.09984139,
+    0.137318674,
+    0.191439645,
+    0.083000066,
+    0.094974374,
+    0.112291054
+  ],
+  "median_attempts_s": 41025.06986331019,
+  "run_context": {
+    "platform": "Linux x86_64 virtual environment",
+    "compiler": "GCC 14.2.0",
+    "build": "Release",
+    "openssl": "3.5.10",
+    "threads": 1,
+    "power_measured": false,
+    "notes": "Single test run on a shared host with other tasks running. Throughput excludes setup. Results are specific to this run."
+  }
+}

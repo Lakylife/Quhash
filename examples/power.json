@@ -1,0 +1,33 @@
+{
+  "source": "synthetic",
+  "devices": [
+    {
+      "label": "Fictional system A",
+      "wall_watts": 100,
+      "bench": {
+        "protocol": "Quhash/1",
+        "profile": "lab",
+        "device": "Example device A",
+        "table_bytes": 8388608,
+        "setup_s": 0.8,
+        "batch_size": 1024,
+        "samples_s": [0.09, 0.10, 0.11],
+        "median_attempts_s": 10240
+      }
+    },
+    {
+      "label": "Fictional system B",
+      "wall_watts": 250,
+      "bench": {
+        "protocol": "Quhash/1",
+        "profile": "lab",
+        "device": "Example device B",
+        "table_bytes": 8388608,
+        "setup_s": 0.4,
+        "batch_size": 1024,
+        "samples_s": [0.04, 0.05, 0.06],
+        "median_attempts_s": 20480
+      }
+    }
+  ]
+}

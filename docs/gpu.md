@@ -1,0 +1,77 @@
+# Testing OpenCL, CUDA and Metal
+
+The CUDA and Metal adapters use the existing [Quhash/1 kernels](../quhash.cl). They adapt the kernel arguments, data types, address spaces and dispatch indices for each platform. The CPU reference still verifies every reported proof.
+
+Run these examples from the repository root in a virtual environment. Start with the small `demo` profile. Each adapter requires its own compatible hardware and driver. A missing backend stops the command.
+
+## OpenCL
+
+Install a suitable OpenCL 1.2 driver and the optional Python bindings. Select an index reported by the [OpenCL backend](../opencl_backend.py).
+
+```sh
+python3 -m pip install numpy pyopencl
+python3 quhash.py devices --backend opencl
+python3 quhash.py demo --backend opencl --device 0
+python3 quhash.py bench --backend opencl --device 0 --profile lab --count 2048 --runs 9
+```
+
+The default selection requires a GPU. An explicit index also permits CPU OpenCL devices. Check the reported device type before interpreting measurements. The `field` profile needs a single allocation of at least 1 GiB in addition to the other buffers.
+
+## Apple Metal
+
+On a Mac with a compatible Metal device, install the [PyObjC Metal bindings](https://pypi.org/project/pyobjc-framework-Metal/). The default device is selected when `--device` is omitted.
+
+```sh
+python3 -m pip install pyobjc-framework-Metal
+python3 quhash.py devices --backend metal
+python3 quhash.py demo --backend metal
+QUHASH_METAL_DEVICE=default python3 -B -m unittest -v tests.test_metal
+python3 quhash.py bench --backend metal --profile lab --count 2048 --runs 9
+```
+
+The [Metal adapter](../gpu/metal.py) splits each 64-bit nonce into two 32-bit words. Its host tests exercise low-word carry, padded dispatches, command failures, memory limits and readback across multiple batches. The driver test also checks the maximum nonce and a batch spanning two dispatches.
+
+## NVIDIA CUDA
+
+Use an NVIDIA driver, NVRTC, NumPy and a [CuPy package matching the CUDA runtime](https://docs.cupy.dev/en/stable/install.html). For example, with an existing CUDA 12 toolkit use the following commands. Replace device index 0 with the desired index from the device listing.
+
+```sh
+python -m pip install cupy-cuda12x
+python quhash.py devices --backend cuda
+python quhash.py demo --backend cuda --device 0
+python quhash.py bench --backend cuda --device 0 --profile lab --count 2048 --runs 9
+```
+
+To exercise the driver tests in PowerShell, run
+
+```powershell
+$env:QUHASH_CUDA_DEVICE="0"
+python -B -m unittest -v tests.test_cuda
+```
+
+The [CUDA adapter](../gpu/cuda.py) uses 128 threads per block and explicit bounds for the last block. Its portable host test compares all 4,096 demo rows and 393 candidate digests with Python. The real-device test uses the installed CuPy runtime.
+
+### Compiler check without a GPU
+
+Pass the absolute path to a trusted local [NVRTC library](https://docs.nvidia.com/cuda/nvrtc/index.html). Only select architectures supported by that compiler.
+
+```sh
+python tools/compile_cuda.py /absolute/path/to/libnvrtc.so.12 compute_75 compute_86 compute_90 compute_120
+```
+
+The tool compiles the adapted source to PTX in memory, confirms both kernel entry points and reports `gpu_executed` as false. NVRTC 12.9 compiled all four targets in the Linux development environment. The Metal arithmetic also passed a C++ host test. Actual NVIDIA execution, Apple Metal compilation and physical GPU performance remain unverified.
+
+## Build and check the whole project
+
+The [check command](../tools/check.py) runs the [native build](native.md), CTest, the proof demo and Python test discovery. It requires a C++17 compiler, CMake and CTest 3.20 or newer, OpenSSL 3 development files, Python and Node.js. Select only the devices present on your system.
+
+```sh
+python tools/check.py --json
+python tools/check.py --metal-device default
+python tools/check.py --cuda-device 0
+python tools/check.py --opencl-device 0
+```
+
+The commands are alternatives. Each report lists every skipped test. Core tests and selected runtime tests must pass. Windows may skip the two host shader tests when their compiler environment is unavailable. Use `--require-all` only when all optional runtimes, compilers and selected devices are present. A CPU OpenCL device can check correctness but cannot supply GPU measurements.
+
+Before comparing speeds, require a valid demo proof with nonce 182 and passing hardware checks. Use identical profiles and batch sizes. Record the device, driver, runtime, warm-up, batch durations, setup time and power source. See [energy measurements](energy.md).

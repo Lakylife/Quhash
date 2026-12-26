@@ -1,0 +1,24 @@
+# Python environments and generated files
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+*.egg-info/
+
+# Local proof examples
+/context.json
+/proof.json
+/chain.jsonl
+/signed.json
+*.sqlite
+*.sqlite-*
+
+# Local environment and private files
+*.key
+*.pem
+*.p12
+*.pfx
+.env
+.env.*

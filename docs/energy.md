@@ -1,0 +1,26 @@
+# Compare energy use
+
+```sh
+python -m benchmarks.energy examples/power.json
+```
+
+The supplied [manifest](../examples/power.json) is fictional. It demonstrates how a higher attempt rate can coincide with lower energy efficiency.
+
+For a new measurement, save a benchmark result and record average whole-system power over the timed batches with an external meter. Keep the profile and batch size consistent across systems. The following example uses the CPU and excludes setup from the timed samples.
+
+```sh
+python quhash.py bench --profile lab --backend full --count 4096 --runs 9 > cpu.json
+```
+
+Save a manifest beside the benchmark result. The sample wattage below is an estimate. Replace it with your reading and change the source to `measured` only if all inputs were measured.
+
+```json
+{
+  "source": "estimated",
+  "devices": [
+    {"label": "CPU run", "wall_watts": 100, "bench": "cpu.json"}
+  ]
+}
+```
+
+Run `python -m benchmarks.energy manifest.json`. The calculation divides all timed attempts by total joules. Total joules equal the sum of the sample durations in seconds multiplied by average wall watts. This tool cannot read a power meter or validate the stated wattage.
