@@ -63,3 +63,7 @@ python3 -m native.runner bench --profile demo --mode full --count 1024 --runs 5
 Compare runs using the same profile and batch size. Record setup time separately from steady-state throughput. The [energy guide](docs/energy.md) explains how to include external power measurements.
 
 Hardware fairness, resistance to specialized devices and post-quantum security remain unproven. The test vectors establish implementation compatibility only. This prototype has no independent security certification.
+
+## License
+
+Quhash is available under the [MIT License](LICENSE).
