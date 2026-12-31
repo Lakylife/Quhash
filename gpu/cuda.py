@@ -49,7 +49,7 @@ def _cupy():
     try:
         import cupy as cp
     except ImportError as exc:
-        raise RuntimeError("CUDA requires CuPy built for your CUDA runtime and NVRTC") from exc
+        raise RuntimeError(f"CUDA requires CuPy built for your CUDA runtime and NVRTC | {exc}") from exc
     if cp.cuda.runtime.is_hip:
         raise RuntimeError("This backend requires NVIDIA CUDA, not a HIP build of CuPy")
     return cp

@@ -79,7 +79,7 @@ def _bindings():
         import Metal as mtl
         import objc
     except ImportError as exc:
-        raise RuntimeError("Install pyobjc-framework-Metal on macOS to use Metal") from exc
+        raise RuntimeError(f"Install pyobjc-framework-Metal on macOS to use Metal | {exc}") from exc
     return mtl, objc
 
 

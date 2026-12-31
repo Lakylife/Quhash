@@ -4,11 +4,14 @@ import threading
 
 import quhash as q
 
+_import_error = None
 try:
     import numpy as np
     import pyopencl as cl
-except ImportError:
+except ImportError as error:
+    # Keep the reason. An installed binding can also fail to load its driver library.
     cl = np = None
+    _import_error = str(error)
 
 _OUTPUT = 32 * 65536
 _GROUP = 64
@@ -16,7 +19,7 @@ _GROUP = 64
 
 def _all():
     if cl is None:
-        raise RuntimeError("OpenCL requires NumPy and PyOpenCL")
+        raise RuntimeError(f"OpenCL requires NumPy and PyOpenCL | {_import_error}")
     try:
         return [d for p in cl.get_platforms() for d in p.get_devices() if d.available]
     except cl.Error as e:

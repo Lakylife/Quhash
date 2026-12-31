@@ -1,6 +1,11 @@
 """Exercise the OpenCL host adapter without requiring a driver or NumPy."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
@@ -31,6 +36,18 @@ class OpenCLTests(unittest.TestCase):
         with patch.object(backend, "cl", None):
             self.assertRaisesRegex(RuntimeError, "PyOpenCL", backend.devices)
             self.assertRaisesRegex(RuntimeError, "PyOpenCL", backend.OpenCL, self.job)
+
+    def test_import_failure_keeps_its_reason(self):
+        reason = "libOpenCL.so.1: cannot open shared object file"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "numpy.py").touch()
+            (Path(tmp) / "pyopencl.py").write_text(f"raise ImportError({reason!r})", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-B", "quhash.py", "devices", "--backend", "opencl"],
+                cwd=Path(__file__).resolve().parents[1], env=dict(os.environ, PYTHONPATH=tmp),
+                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(reason, result.stderr)
 
     def test_invalid_inputs_before_discovery(self):
         for job in (replace(self.job, log_rows=0), replace(self.job, log_rows=63),
