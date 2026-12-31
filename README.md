@@ -49,8 +49,9 @@ python3 -B tools/check.py
 The checker builds the native library and executable, runs CTest, verifies the demo proof and runs the Python suite. This includes [published vectors](tests/test_quhash.py) and [cross-implementation checks](tests/test_native.py). The report lists any skipped device tests. Select a device explicitly to require its runtime test.
 
 Use a maintained Node.js release such as 24. The verifier also supports Node.js 20,
-including imports from standard input. For tests on physical devices, follow the
-[backend instructions](docs/gpu.md).
+including imports from standard input. The [CI workflow](.github/workflows/ci.yml)
+tests both versions and exercises OpenCL on a CPU using PoCL in the Node.js 24 job.
+For tests on physical devices, follow the [backend instructions](docs/gpu.md).
 
 ## Measure performance
 
