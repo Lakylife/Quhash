@@ -140,6 +140,23 @@ class Reference(unittest.TestCase):
                                      capture_output=True)
                 self.assertEqual(run.returncode,code)
 
+    if os.name == "posix":
+        @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+        def test_node_verifier_through_symlink(self):
+            # Exiting with 0 before checking anything would accept every proof.
+            with tempfile.TemporaryDirectory() as td:
+                link, c, p = (Path(td)/name for name in ("link.mjs", "ctx.json", "proof.json"))
+                link.symlink_to(HERE/"verify.mjs")
+                c.write_text(json.dumps(q.example()), encoding="utf-8")
+                for proof, code, reply in [(PROOF, 0, "Valid"), (dict(PROOF, nonce="0"), 1, "Invalid")]:
+                    p.write_text(json.dumps(proof), encoding="utf-8")
+                    for flags in ([], ["--preserve-symlinks-main"]):
+                        with self.subTest(code=code, flags=flags):
+                            run = subprocess.run(["node", *flags, str(link), str(c), str(p)],
+                                                 text=True, capture_output=True, timeout=15)
+                            self.assertEqual(run.returncode, code, run.stderr)
+                            self.assertTrue(run.stdout.startswith(reply))
+
     @unittest.skipUnless("QUHASH_TEST_DEVICE" in os.environ, "Set QUHASH_TEST_DEVICE to run the OpenCL test")
     def test_opencl(self):
         from opencl_backend import OpenCL

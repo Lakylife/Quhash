@@ -3,7 +3,7 @@
 // No table, network connection or third-party packages are needed.
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const profiles = new Map([['demo', [0, 12]], ['lab', [1, 18]], ['field', [2, 25]]]);
 const contextKeys = ['profile', 'network', 'height', 'anchor', 'header', 'target'];
@@ -125,7 +125,8 @@ function isMain() {
   const entry = process.argv[1];
   if (!entry || entry === '-') return false;
   try {
-    return import.meta.url === pathToFileURL(realpathSync(entry)).href;
+    // Resolve both sides. --preserve-symlinks-main leaves a symlink in import.meta.url.
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(entry);
   } catch {
     return false;
   }
