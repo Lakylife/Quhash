@@ -75,6 +75,30 @@ class BackendSelection(unittest.TestCase):
             for first, count in [(0, 0), (-1, 1), (q.MAX, 2), (0, True)]:
                 self.assertRaises(ValueError, q.solve, ctx, engine, first, count)
 
+    def test_device_nonce_must_belong_to_current_batch(self):
+        ctx = q.example()
+        engine = Device(q.Job.parse(ctx))
+        # 182 is a valid proof, including when a faulty device reports it too early.
+        for first, count, batch, replies in [
+                (0, 1, 1, [182]), (183, 1, 1, [182]), (181, 2, 1, [182]),
+                (179, 3, 2, [None, 182]), (182, 2, 1, [None, 182]),
+                (0, 2, 2, [True]), (182, 1, 1, [182.0]), (182, 1, 1, ["182"])]:
+            with self.subTest(first=first, count=count, replies=replies), \
+                    patch.object(engine, "search", side_effect=replies), \
+                    patch.object(q.Job, "digest") as digest:
+                with self.assertRaisesRegex(ValueError, "current batch"):
+                    q.solve(ctx, engine, first, count, batch)
+                digest.assert_not_called()
+        with patch.object(engine, "search", side_effect=[None, 182]):
+            self.assertEqual(q.solve(ctx, engine, 181, 2, batch=1)["nonce"], "182")
+
+    def test_device_nonce_accepts_uint64_endpoints(self):
+        ctx = dict(q.example(), target="ff" * 32)
+        engine = Device(q.Job.parse(ctx))
+        for nonce in (0, q.MAX):
+            with self.subTest(nonce=nonce):
+                self.assertEqual(q.solve(ctx, engine, nonce, 1)["nonce"], str(nonce))
+
     def test_cpu_search_can_exceed_one_batch(self):
         ctx = q.example()
         engine = q.CPU(q.Job.parse(ctx))
@@ -90,9 +114,18 @@ class BackendSelection(unittest.TestCase):
         self.assertEqual(self.cli("bench", "--backend", "light", "--count", "2")["timed"], "digests")
         for wrong in (None, 181):
             engine = Device(q.Job.parse(q.example()))
-            engine.search = Mock(return_value=wrong)
+            engine.search = Mock(side_effect=[engine.search(q.MAX - 299, 300), wrong])
             with patch("opencl_backend.OpenCL", return_value=engine):
                 with self.assertRaisesRegex(ValueError, "Search differs"):
+                    self.cli(*args)
+
+    def test_bench_rejects_invalid_device_nonce(self):
+        args = ("bench", "--backend", "opencl", "--count", "183", "--runs", "1")
+        for replies in ([182], [None, 182.0], [None, 183]):
+            engine = Device(q.Job.parse(q.example()))
+            engine.search = Mock(side_effect=replies)
+            with self.subTest(replies=replies), patch("opencl_backend.OpenCL", return_value=engine):
+                with self.assertRaisesRegex(ValueError, "current batch"):
                     self.cli(*args)
 
     def test_backend_errors_never_switch_to_cpu(self):

@@ -10,7 +10,7 @@ For direct Python use, construct the job with `quhash.Job.parse(context)`. All t
 
 Every adapter offers two calls. `batch()` returns each digest and serves correctness checks. `search()` compares each digest with the target on the device, reads back one byte per nonce and returns the first qualifying nonce or `None`. It always checks the whole range.
 
-`quhash.py solve` uses `search()` in launches of up to 65,536 nonces. Its `--count` can be larger, so one run can search a long range with a single table. The CPU recomputes and verifies the reported nonce.
+`quhash.py solve` uses `search()` in launches of up to 65,536 nonces. Its `--count` can be larger, so one run can search a long range with a single table. For each launch, the adapter must return `None` or a Python integer in `[first, first + count)`. The host rejects a result outside that launch, even if it belongs to another batch in the same request. The CPU then recomputes and verifies the proof.
 
 `quhash.py bench` times `search()` and adds `"timed": "search"` to its result. After each timed launch it compares the reported nonce with the digests of the same range, and three of these digests with the CPU reference. Older device results also timed the conversion of every digest to a Python object. Do not compare them with new ones.
 

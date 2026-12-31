@@ -139,6 +139,12 @@ def first_hit(first, flags):
     return None if offset < 0 else first + offset
 
 
+def _check_search_result(nonce, first, count):
+    # A proof can be valid for the job but belong to a different launch.
+    require(nonce is None or (type(nonce) is int and first <= nonce < first + count),
+            "Device returned an invalid nonce for the current batch")
+
+
 class CPU:
     def __init__(self, job, full=False):
         self.job = job
@@ -174,6 +180,7 @@ def solve(context, engine, first, count, batch=None):
         size = min(batch, stop - start)
         if search:
             nonce = search(start, size)
+            _check_search_result(nonce, start, size)
             digest = None if nonce is None else job.digest(nonce)
         else:
             values = engine.batch(start, size)
@@ -271,10 +278,11 @@ def main():
         # Time a device's own search. Splitting its digests into Python objects would
         # take longer than computing them on a fast device.
         search = getattr(engine, "search", None)
-        warm = engine.batch(MAX + 1 - args.count, args.count)
+        warm_start = MAX + 1 - args.count
+        warm = engine.batch(warm_start, args.count)
         require(len(warm) == args.count and warm[-1] == job.digest(MAX), "Warm-up failed")
         if search:
-            search(MAX + 1 - args.count, args.count)
+            _check_search_result(search(warm_start, args.count), warm_start, args.count)
         timings = []
         starts_us = []
         for i in range(args.runs):
@@ -284,6 +292,8 @@ def main():
             t0 = time.perf_counter()
             found = (search or engine.batch)(offset, args.count)
             timings.append(time.perf_counter() - t0)
+            if search:
+                _check_search_result(found, offset, args.count)
             values = engine.batch(offset, args.count) if search else found
             require(len(values) == args.count, "Device returned an incomplete batch")
             if search:
