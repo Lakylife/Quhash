@@ -1,0 +1,23 @@
+{
+  "name": "quhash",
+  "version": "0.8.0",
+  "description": "Experimental verifier for Quhash/1 proof-of-work proofs in Node.js",
+  "keywords": ["proof-of-work", "pow", "sha256", "verifier"],
+  "homepage": "https://github.com/Lakylife/Quhash#readme",
+  "bugs": "https://github.com/Lakylife/Quhash/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakylife/Quhash.git"
+  },
+  "license": "MIT",
+  "author": "Lakylife",
+  "type": "module",
+  "exports": "./verify.mjs",
+  "bin": {
+    "quhash-verify": "verify.mjs"
+  },
+  "files": ["verify.mjs"],
+  "engines": {
+    "node": ">=20"
+  }
+}

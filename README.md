@@ -27,6 +27,25 @@ When calling Python directly, build the engine from the context you will pass to
 If they disagree, `solve` raises `ValueError` before the first batch. A return value of
 `None` means the search completed without finding a proof in the requested range.
 
+## Use the JavaScript package
+
+The npm package contains only the verifier. It has no dependencies and requires Node.js 20 or later.
+
+```sh
+npm install quhash
+```
+
+```js
+import { digest, verify } from 'quhash';
+
+// Build the context yourself. Only the proof comes from the other party.
+if (!verify(context, proof)) throw new Error('Invalid proof');
+```
+
+`verify` returns `false` for malformed input. `digest(context, nonce)` takes the nonce as a decimal string and returns 64 hexadecimal digits. It throws a `TypeError` for invalid input.
+
+To check two files from a terminal, run `npx quhash context.json proof.json`.
+
 ## Choose an implementation
 
 | Implementation | Use |
