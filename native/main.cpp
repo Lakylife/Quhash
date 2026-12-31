@@ -81,8 +81,13 @@ void bench(const Context& context, View label, Mode backend, std::uint32_t count
     if (engine.batch(last - (count - 1), count).back() != light.digest(last))
         throw std::runtime_error("Warm-up mismatch");
     std::vector<double> samples;
+    std::vector<std::int64_t> starts_us;
+    starts_us.reserve(runs);
     for (unsigned run = 0; run < runs; ++run) {
         const auto first = std::uint64_t{run} * count;
+        // Use wall time only for alignment with an external power meter.
+        const auto wall = std::chrono::system_clock::now().time_since_epoch();
+        starts_us.push_back(std::chrono::duration_cast<std::chrono::microseconds>(wall).count());
         const auto begin = Clock::now();
         const auto results = engine.batch(first, count);
         const double seconds = elapsed(begin);
@@ -98,7 +103,9 @@ void bench(const Context& context, View label, Mode backend, std::uint32_t count
     std::cout << std::setprecision(17) << R"({"protocol":"Quhash/1","profile":")" << label
               << R"(","device":"C++ CPU / )" << (backend == Mode::full ? "full" : "light")
               << R"(","table_bytes":)" << engine.table_bytes() << R"(,"setup_s":)" << setup
-              << R"(,"batch_size":)" << count << R"(,"samples_s":[)";
+              << R"(,"batch_size":)" << count << R"(,"sample_start_unix_us":[)";
+    for (unsigned i = 0; i < runs; ++i) std::cout << (i ? "," : "") << starts_us[i];
+    std::cout << R"(],"samples_s":[)";
     for (unsigned i = 0; i < runs; ++i) std::cout << (i ? "," : "") << samples[i];
     std::cout << R"(],"median_attempts_s":)" << count / middle << "}\n";
 }

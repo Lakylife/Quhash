@@ -126,6 +126,10 @@ class NativeTests(unittest.TestCase):
                 key, _ = measure(output, watts=100)  # Placeholder for a format check only.
                 self.assertEqual(key, ("Quhash/1", "demo", 32))
                 self.assertEqual(len(output["samples_s"]), 3)
+                self.assertEqual(len(output["sample_start_unix_us"]), 3)
+                for start in output["sample_start_unix_us"]:
+                    self.assertIs(type(start), int)
+                    self.assertGreater(start, 0)
                 self.assertTrue(math.isfinite(output["setup_s"]) and output["setup_s"] >= 0)
                 self.assertEqual(output["table_bytes"], q.Job.parse(ctx).size if mode == "full" else 0)
 

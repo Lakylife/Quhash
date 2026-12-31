@@ -32,6 +32,12 @@ class BackendSelection(unittest.TestCase):
             with self.subTest(backend=backend), self.assertRaisesRegex(ValueError, "--device"):
                 self.cli("bench", "--backend", backend, "--device", "0")
 
+    def test_bench_records_wall_time_only_for_measured_batches(self):
+        with patch("quhash.time.time_ns", side_effect=[123456789, 345678912]):
+            result = self.cli("bench", "--backend", "light", "--count", "2", "--runs", "2")
+        self.assertEqual(result["sample_start_unix_us"], [123456, 345678])
+        self.assertEqual(len(result["samples_s"]), 2)
+
     def test_demo_dispatch(self):
         for backend, module, name in ADAPTERS:
             with self.subTest(backend=backend), patch(f"{module}.{name}") as engine:

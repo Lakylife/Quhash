@@ -254,8 +254,11 @@ def main():
         warm = engine.batch(MAX + 1 - args.count, args.count)
         require(len(warm) == args.count and warm[-1] == job.digest(MAX), "Warm-up failed")
         timings = []
+        starts_us = []
         for i in range(args.runs):
             offset = i * args.count
+            # Wall time aligns external meter readings. Measure duration monotonically.
+            starts_us.append(time.time_ns() // 1000)
             t0 = time.perf_counter()
             values = engine.batch(offset, args.count)
             timings.append(time.perf_counter() - t0)
@@ -265,6 +268,7 @@ def main():
         show({"protocol": "Quhash/1", "profile": ctx["profile"], "device": engine.name,
               "table_bytes": 0 if args.backend == "light" else job.size,
               "setup_s": round(setup, 6), "batch_size": args.count,
+              "sample_start_unix_us": starts_us,
               "samples_s": [round(t, 7) for t in timings],
               "median_attempts_s": round(args.count / median(timings), 2)})
         return 0
