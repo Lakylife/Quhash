@@ -6,7 +6,11 @@ python -m benchmarks.energy examples/power.json
 
 The supplied [manifest](../examples/power.json) is fictional. It demonstrates how a higher attempt rate can coincide with lower energy efficiency.
 
-For a new measurement, save a benchmark result and record average whole-system power over the timed batches with an external meter. Keep the profile and batch size consistent across systems. The following example uses the CPU and excludes setup from the timed samples.
+Compare runs with the same protocol, profile, batch size and `timed` field. Python and native CPU benchmarks set `timed` to `digests` because they return every digest. OpenCL, CUDA and Metal benchmarks set it to `search` because they check the target on the device and return the first qualifying nonce or no match. The report names the timed operation and rejects mixed methods.
+
+Older files that omit `timed` can be compared only with other files that omit it. The report labels these runs `unspecified (legacy)`. Check how they were measured before drawing conclusions. An explicit `null` or an unknown value is invalid.
+
+For a new measurement, save a benchmark result and record average whole-system power over the timed batches with an external meter. The following example uses the CPU and excludes setup from the timed samples.
 
 ```sh
 python quhash.py bench --profile lab --backend full --count 4096 --runs 9 > cpu.json

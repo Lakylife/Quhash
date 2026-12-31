@@ -109,7 +109,7 @@ void bench(const Context& context, View label, Mode backend, std::uint32_t count
     auto ordered = samples;
     std::sort(ordered.begin(), ordered.end());
     const auto middle = (ordered[(runs - 1) / 2] + ordered[runs / 2]) / 2;
-    std::cout << std::setprecision(17) << R"({"protocol":"Quhash/1","profile":")" << label
+    std::cout << std::setprecision(17) << R"({"protocol":"Quhash/1","timed":"digests","profile":")" << label
               << R"(","device":"C++ CPU / )" << (backend == Mode::full ? "full" : "light")
               << R"(","table_bytes":)" << engine.table_bytes() << R"(,"setup_s":)" << setup
               << R"(,"batch_size":)" << count << R"(,"sample_start_unix_us":[)";

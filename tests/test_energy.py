@@ -37,6 +37,34 @@ class EnergyTests(unittest.TestCase):
                     {"bench": result(), "wall_watts": 20, "label": "A"},
                     {"bench": result(**changes), "wall_watts": 30, "label": "B"}]})
 
+    def test_matching_timed_operations(self):
+        for timed in ("digests", "search"):
+            with self.subTest(timed=timed):
+                entries = [{"bench": result(timed=timed), "wall_watts": 10, "label": label}
+                           for label in ("A", "B")]
+                source, key, rows = compare({"source": "synthetic", "devices": entries})
+                self.assertEqual(key, ("Quhash/1", "demo", 100))
+                self.assertEqual([row["timed"] for row in rows], [timed, timed])
+                self.assertEqual(rows[0]["attempts_per_joule"], 5)
+                out = StringIO()
+                with redirect_stdout(out):
+                    report(source, key, rows)
+                self.assertIn(f"Timed operation | {timed}", out.getvalue())
+
+    def test_rejects_mixed_timed_operations(self):
+        legacy, digests, search = result(), result(timed="digests"), result(timed="search")
+        for first, second in [(digests, search), (legacy, digests), (search, legacy)]:
+            with self.subTest(first=first.get("timed"), second=second.get("timed")):
+                with self.assertRaisesRegex(ValueError, "same timed operation"):
+                    compare({"source": "synthetic", "devices": [
+                        {"bench": first, "wall_watts": 10, "label": "A"},
+                        {"bench": second, "wall_watts": 20, "label": "B"}]})
+
+    def test_rejects_invalid_timed_operations(self):
+        for bad in (None, True, 1, [], {}, "", "legacy", "Search", "digests "):
+            with self.subTest(timed=bad), self.assertRaisesRegex(ValueError, "timed"):
+                measure(result(timed=bad), 10)
+
     def test_numbers_are_positive_finite_and_never_booleans(self):
         for bad in [None, "1", True, 0, -1, float("nan"), float("inf")]:
             with self.subTest(bad=bad):
@@ -78,5 +106,6 @@ class EnergyTests(unittest.TestCase):
         with redirect_stdout(out):
             report(source, key, rows)
         self.assertIn("SYNTHETIC EXAMPLE", out.getvalue())
+        self.assertIn("Timed operation | unspecified (legacy)", out.getvalue())
         self.assertAlmostEqual(rows[0]["attempts_per_joule"], 102.4)
         self.assertAlmostEqual(rows[1]["attempts_per_joule"], 81.92)

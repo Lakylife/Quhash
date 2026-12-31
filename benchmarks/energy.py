@@ -46,9 +46,12 @@ def measure(bench, watts):
     protocol = bench.get("protocol")
     profile = bench.get("profile")
     batch = bench.get("batch_size")
+    timed = bench.get("timed")
     require(protocol == "Quhash/1", "Expected protocol Quhash/1")
     require(isinstance(profile, str) and profile in PROFILES, "Unknown benchmark profile")
     require(type(batch) is int and 1 <= batch <= 65536, "Invalid batch_size")
+    require("timed" not in bench or timed in ("digests", "search"),
+            "Expected timed to be digests or search")
     device = text(bench.get("device"), "benchmark device")
     samples = bench.get("samples_s")
     require(isinstance(samples, list) and 1 <= len(samples) <= 30, "Expected 1 to 30 samples_s")
@@ -63,7 +66,7 @@ def measure(bench, watts):
     energy = positive(sum(samples) * watts, "Total energy")
     work = batch * len(samples)
     return (protocol, profile, batch), {
-        "device": device, "watts": watts, "median": rate,
+        "device": device, "timed": timed, "watts": watts, "median": rate,
         "attempts_per_joule": positive(work / energy, "Attempts per joule"),
         "joules_per_attempt": positive(energy / work, "Joules per attempt"),
     }
@@ -87,6 +90,8 @@ def compare(manifest, directory=Path(".")):
         key, row = measure(bench, entry.get("wall_watts"))
         require(context is None or key == context,
                 "All devices must use the same protocol, profile and batch_size")
+        require(not results or row["timed"] == results[0]["timed"],
+                "All benchmarks must use the same timed operation. Compare legacy files separately.")
         context = key
         label = text(entry.get("label", row["device"]), "device label")
         require(label.casefold() not in labels, "Use a unique label for each device")
@@ -99,6 +104,7 @@ def report(source, context, results):
     protocol, profile, batch = context
     print(SOURCES[source])
     print(f"{protocol} | Profile {profile} | {batch} attempts per batch")
+    print(f"Timed operation | {results[0].get('timed') or 'unspecified (legacy)'}")
     print("Energy estimates use average system power at the wall over all timed batches.")
     print("Setup, warm-up and correctness checks are excluded. This tool does not measure power.")
     for row in results:

@@ -131,6 +131,7 @@ class NativeTests(unittest.TestCase):
         for mode in ("light", "full"):
             with self.subTest(mode=mode):
                 output = json.loads(self.cli("bench", ctx, mode, 32, 3))
+                self.assertEqual(output["timed"], "digests")
                 key, _ = measure(output, watts=100)  # Placeholder for a format check only.
                 self.assertEqual(key, ("Quhash/1", "demo", 32))
                 self.assertEqual(len(output["samples_s"]), 3)
