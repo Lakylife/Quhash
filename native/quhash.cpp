@@ -6,6 +6,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace quhash {
@@ -59,10 +60,16 @@ std::vector<Digest> prepare(const Digest& seed, std::uint32_t count, unsigned th
     std::uint32_t begin = 0;
     for (auto left = threads; left > 1; --left) {
         const auto end = begin + (count - begin) / left;
-        pending.push_back(std::async(std::launch::async, fill, begin, end));
+        try {
+            pending.push_back(std::async(std::launch::async, fill, begin, end));
+        } catch (const std::system_error& error) {
+            if (error.code() != std::errc::resource_unavailable_try_again) throw;
+            // Only launched ranges advance begin. The caller owns all remaining rows.
+            break;
+        }
         begin = end;
     }
-    fill(begin, count);  // The calling thread prepares the last part.
+    fill(begin, count);
     for (auto& part : pending) part.get();
     return rows;
 }

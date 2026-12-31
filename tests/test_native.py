@@ -20,12 +20,12 @@ from tests.test_quhash import KNOWN
 
 @unittest.skipUnless("QUHASH_NATIVE" in os.environ, "Set QUHASH_NATIVE to the absolute CLI path")
 class NativeTests(unittest.TestCase):
-    def cli(self, action, ctx, *args, status=0):
+    def cli(self, action, ctx, *args, status=0, prefix=()):
         binary = os.environ["QUHASH_NATIVE"]
         self.assertTrue(Path(binary).is_absolute(), "QUHASH_NATIVE must be an absolute path")
         fields = ("profile", "network", "height", "anchor", "header", "target")
         cmd = [binary, action, *(str(ctx[k]) for k in fields), *map(str, args)]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        result = subprocess.run([*prefix, *cmd], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, status, f"{cmd[1:]}\n{result.stderr[:500]}")
         return result.stdout
 
@@ -79,6 +79,14 @@ class NativeTests(unittest.TestCase):
                 with self.subTest(first=first, mode=mode):
                     output = self.cli("batch", ctx, first, 4, mode)
                     self.assertEqual(output.splitlines(), expected)
+
+    if sys.platform == "linux" and shutil.which("prlimit"):
+        def test_full_batch_with_thread_limit(self):
+            # Limit only the child. Linux counts threads against the process limit.
+            ctx = q.example()
+            expected = self.cli("batch", ctx, 0, 256, "light")
+            output = self.cli("batch", ctx, 0, 256, "full", prefix=("prlimit", "--nproc=1", "--"))
+            self.assertEqual(output, expected)
 
     def test_invalid_ranges_and_modes(self):
         for args in [(0, 0, "light"), (-1, 1, "light"), (q.MAX, 2, "full"),

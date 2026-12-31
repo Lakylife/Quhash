@@ -45,7 +45,7 @@ python3 -m native.runner bench --mode full --profile lab --count 2048 --runs 9
 
 The light mode computes rows on demand. Full mode prepares a table in memory and reuses it across batches. The demo, lab and field profiles require 128 KiB, 8 MiB and 1 GiB of table storage respectively in full mode. The largest profile can take several minutes to prepare. Select it deliberately.
 
-The benchmark runs all attempts on a single CPU thread. Table preparation uses every hardware thread, up to 64. The benchmark times setup separately, warms up, measures distinct nonce ranges and checks the first, middle and last digest of each batch in light mode outside the measured interval. The output works with the [energy comparison](energy.md). A wall-power reading is still needed for an energy measurement.
+The benchmark runs all attempts on a single CPU thread. The CLI requests up to 64 hardware threads for full table preparation. The benchmark times setup separately, warms up, measures distinct nonce ranges and checks the first, middle and last digest of each batch in light mode outside the measured interval. The output works with the [energy comparison](energy.md). A wall-power reading is still needed for an energy measurement.
 
 ### Example field run
 
@@ -91,7 +91,9 @@ Exit codes are 0 for success, 1 for an invalid proof, 2 for malformed arguments 
 
 Count is limited to 1 through 65,536, runs to 1 through 30, and each nonce must fit in an unsigned 64-bit integer.
 
-CMake consumers can link the `Quhash::quhash` target after adding this project as a subdirectory. Include `quhash.hpp` and construct `quhash::Engine` with an independently assembled `quhash::Context`. Its default mode is light. In full mode an optional third argument splits table preparation across 1 to 64 threads. The default is one. The engine is bound to the context used at construction. Create a new engine when the job changes.
+CMake consumers can link the `Quhash::quhash` target after adding this project as a subdirectory. Include `quhash.hpp` and construct `quhash::Engine` with an independently assembled `quhash::Context`. Its default mode is light. In full mode an optional third argument sets the maximum number of preparation threads from 1 to 64. The default is one. The engine is bound to the context used at construction. Create a new engine when the job changes.
+
+If the operating system cannot start another preparation thread because resources are limited, the calling thread fills all unassigned rows. Threads already running finish their own ranges. The engine still builds the full table and reports any errors from those threads. The worker count requested for a scan is unchanged.
 
 ## Share a table between jobs
 
@@ -106,7 +108,7 @@ const auto digests = next.batch(0, 64);
 
 The new engine derives its own work input and target. It keeps the table alive even if the original engine goes out of scope. Each engine reports the logical table size through `table_bytes()`. Count a shared allocation once. Two separately constructed full engines allocate two tables.
 
-A `quhash::Scanner` can start from the same table. Pass a full engine, or derive the next scanner from the current one.
+Include `scan.hpp` to use `quhash::Scanner`. Pass a full engine to share its table, or derive the next scanner from the current one.
 
 ```cpp
 const quhash::Scanner scanner(second, current);
