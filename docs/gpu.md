@@ -73,7 +73,7 @@ Pass the absolute path to a trusted local [NVRTC library](https://docs.nvidia.co
 python tools/compile_cuda.py /absolute/path/to/libnvrtc.so.12 compute_75 compute_86 compute_90 compute_120
 ```
 
-The tool compiles the adapted source to PTX in memory, confirms all three kernel entry points and reports `gpu_executed` as false. NVRTC 12.9 compiled all four targets in the Linux development environment. The Metal arithmetic also passed a C++ host test. Actual NVIDIA execution, Apple Metal compilation and physical GPU performance remain unverified.
+The tool compiles the adapted source to PTX in memory, confirms all three kernel entry points and reports `gpu_executed` as false. NVRTC 12.9 compiled all four targets and `compute_61` in the Linux development environment. Actual NVIDIA execution remains unverified. The Metal backend passed its device test on an AMD GPU. See the [recorded results](results.md).
 
 ## Build and check the whole project
 

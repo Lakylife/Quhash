@@ -16,7 +16,7 @@ python3 -m native.runner demo
 CMake always builds a static library and a console executable. With `BUILD_TESTING` enabled, five CTest checks exercise the CLI and one checks parallel table preparation and shared epoch tables. The rejection check requires exit code 1 and the expected response. If CMake finds Python 3.10 or later it also runs the interoperability, parallel scan and persistent worker tests. The three-way comparison uses Node.js when installed.
 
 - **Linux** requires OpenSSL headers and the Crypto library. Use a matching development package for the target architecture.
-- **macOS** requires a C++17 toolchain and OpenSSL 3 for the selected architecture. If you have Homebrew's `openssl@3`, add `-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"` to the first command.
+- **macOS** requires a C++17 toolchain and OpenSSL 3 for the selected architecture. If you have Homebrew's `openssl@3`, add `-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"` to the first command. The [recorded results](results.md) include a complete check on an Intel Mac.
 - **Windows** can use a Visual Studio developer shell. Pass `-DOPENSSL_ROOT_DIR=C:/path/to/openssl` if needed. The OpenSSL runtime DLL must be available to the executable if linked dynamically. Use `py -3` for the examples.
 
 The runner checks `build/` and `build/Release/`. Set `QUHASH_NATIVE` to the absolute path of a trusted build, or pass `--binary PATH` before the action to override it.

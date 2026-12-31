@@ -60,7 +60,7 @@ python3 quhash.py bench --profile demo --backend full --count 1024 --runs 5
 python3 -m native.runner bench --profile demo --mode full --count 1024 --runs 5
 ```
 
-Compare runs using the same profile and batch size. Record setup time separately from steady-state throughput. The [energy guide](docs/energy.md) explains how to include external power measurements.
+Compare runs using the same profile and batch size. Record setup time separately from steady-state throughput. The [energy guide](docs/energy.md) explains how to include external power measurements. The [recorded results](docs/results.md) list the devices tested so far.
 
 Hardware fairness, resistance to specialized devices and post-quantum security remain unproven. The test vectors establish implementation compatibility only. This prototype has no independent security certification.
 
