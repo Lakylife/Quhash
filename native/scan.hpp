@@ -44,6 +44,8 @@ struct ScanResult {
 
 // All requests share one immutable job. Only the worker handling a part writes
 // its result. Reading futures in range order makes the winning nonce deterministic.
+// Build the next job of an epoch from an existing full engine or scanner. It keeps
+// the prepared table.
 class Scanner {
     using Clock = std::chrono::steady_clock;
     const Context context_;
@@ -69,7 +71,14 @@ class Scanner {
     }
 
 public:
-    Scanner(const Context& context, Mode mode) : context_(context), engine_(context, mode) {}
+    Scanner(const Context& context, Mode mode, unsigned setup_threads = 1)
+        : context_(context), engine_(context, mode, setup_threads) {}
+    Scanner(const Context& context, const Engine& source)
+        : context_(context), engine_(source.reuse_table(context)) {}
+    [[nodiscard]] Scanner reuse_table(const Context& context) const { return {context, engine_}; }
+    [[nodiscard]] bool can_reuse_table(const Context& context) const {
+        return engine_.can_reuse_table(context);
+    }
     std::size_t table_bytes() const noexcept { return engine_.table_bytes(); }
 
     ScanResult scan(const ScanRequest& request) const {

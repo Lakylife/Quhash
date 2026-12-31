@@ -8,9 +8,13 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 using namespace quhash;
@@ -70,11 +74,16 @@ double elapsed(Clock::time_point start) {
     return std::chrono::duration<double>(Clock::now() - start).count();
 }
 
+// Prepare tables on every hardware thread within the library limit.
+unsigned setup_threads() {
+    return std::clamp(std::thread::hardware_concurrency(), 1u, 64u);
+}
+
 void bench(const Context& context, View label, Mode backend, std::uint32_t count, unsigned runs) {
     check_range(0, count);
     if (!runs || runs > 30) throw std::invalid_argument("Choose 1 to 30 runs");
     const auto start = Clock::now();
-    const Engine engine(context, backend);
+    const Engine engine(context, backend, setup_threads());
     const auto setup = elapsed(start);
     const Engine light(context);
     constexpr auto last = std::numeric_limits<std::uint64_t>::max();
@@ -138,28 +147,62 @@ void emit_scan(const Scanner& scanner, const ScanRequest& request, double setup)
     flush_output();  // A persistent worker must deliver each reply before the next request.
 }
 
-ScanRequest parse_line(View line) {
-    const auto a = line.find(' ');
-    const auto b = a == View::npos ? View::npos : line.find(' ', a + 1);
-    if (b == View::npos) throw std::invalid_argument("Expected FIRST COUNT WORKERS");
-    return {number<std::uint64_t>(line.substr(0, a)),
-            number<std::uint32_t>(line.substr(a + 1, b - a - 1)),
-            number<unsigned>(line.substr(b + 1))};
+// Keep empty fields so that the number and digest parsers can reject them.
+std::vector<View> split(View line) {
+    std::vector<View> fields;
+    for (auto end = line.find(' '); end != View::npos; end = line.find(' ')) {
+        fields.push_back(line.substr(0, end));
+        line.remove_prefix(end + 1);
+    }
+    fields.push_back(line);
+    return fields;
 }
 
-void worker(const Context& context, Mode backend) {
-    const auto start = Clock::now();
-    const Scanner scanner(context, backend);
+// Keep the table within an epoch. Otherwise release it before preparing the next one.
+bool change_job(std::optional<Scanner>& scanner, const Context& context, Mode backend) {
+    const bool reused = scanner->can_reuse_table(context);
+    if (reused) {
+        auto next = scanner->reuse_table(context);
+        scanner.emplace(std::move(next));
+    } else {
+        scanner.reset();
+        scanner.emplace(context, backend, setup_threads());
+    }
+    return reused;
+}
+
+void worker(Context context, Mode backend) {
+    auto start = Clock::now();
+    std::optional<Scanner> scanner(std::in_place, context, backend, setup_threads());
     double setup = elapsed(start);
-    char buffer[64];
+    char buffer[256];  // A job line needs at most 219 characters.
     while (std::cin.getline(buffer, sizeof(buffer))) {
         // gcount includes the newline when present. Preserve embedded NULs so
         // the canonical integer parser can reject them.
         const auto size = static_cast<std::size_t>(std::cin.gcount());
         View line(buffer, std::cin.eof() ? size : size - 1);
         if (!std::cin.eof() && !line.empty() && line.back() == '\r') line.remove_suffix(1);
-        emit_scan(scanner, parse_line(line), setup);
-        setup = 0;
+        const auto fields = split(line);
+        if (fields.size() == 3) {
+            emit_scan(*scanner, {number<std::uint64_t>(fields[0]), number<std::uint32_t>(fields[1]),
+                                 number<unsigned>(fields[2])}, setup);
+        } else if (fields.size() == 5 && fields[0] == "job") {
+            start = Clock::now();
+            context.height = number<std::uint64_t>(fields[1]);
+            context.anchor = decode(fields[2]);
+            context.header = decode(fields[3]);
+            context.target = decode(fields[4]);
+            const bool reused = change_job(scanner, context, backend);
+            setup += elapsed(start);
+            std::cout << std::setprecision(17) << R"({"height":")" << context.height
+                      << R"(","table_reused":)" << (reused ? "true" : "false")
+                      << R"(,"table_bytes":)" << scanner->table_bytes()
+                      << R"(,"setup_s":)" << setup << "}\n";
+            flush_output();
+        } else {
+            throw std::invalid_argument("Expected FIRST COUNT WORKERS or job HEIGHT ANCHOR HEADER TARGET");
+        }
+        setup = 0;  // Each reply reports the preparation since the previous one.
     }
     if (std::cin.bad()) throw std::runtime_error("Unable to read worker input");
     if (!std::cin.eof()) throw std::invalid_argument("Worker input line is too long");
@@ -168,7 +211,8 @@ void worker(const Context& context, Mode backend) {
 constexpr View usage =
     "quhash-native ACTION PROFILE NETWORK HEIGHT ANCHOR HEADER TARGET [ARGS]\n"
     "  digest NONCE\n  verify NONCE DIGEST\n  batch FIRST COUNT MODE\n  bench MODE COUNT RUNS\n"
-    "  scan FIRST COUNT MODE WORKERS\n  worker MODE (read FIRST COUNT WORKERS per line)\n"
+    "  scan FIRST COUNT MODE WORKERS\n"
+    "  worker MODE (read FIRST COUNT WORKERS or job HEIGHT ANCHOR HEADER TARGET per line)\n"
     "Profiles are demo, lab and field. Modes are light and full.\n";
 
 }  // namespace
@@ -202,13 +246,13 @@ int main(int argc, char** argv) {
             const auto first = number<std::uint64_t>(argv[8]);
             const auto count = number<std::uint32_t>(argv[9]);
             check_range(first, count);
-            const Engine engine(context, mode(argv[10]));
+            const Engine engine(context, mode(argv[10]), setup_threads());
             for (const auto& value : engine.batch(first, count)) std::cout << encode(value) << '\n';
         } else if (action == "scan" && argc == 12) {
             const ScanRequest request{number<std::uint64_t>(argv[8]), number<std::uint32_t>(argv[9]),
                                       number<unsigned>(argv[11])};
             const auto start = Clock::now();
-            const Scanner scanner(context, mode(argv[10]));
+            const Scanner scanner(context, mode(argv[10]), setup_threads());
             emit_scan(scanner, request, elapsed(start));
         } else if (action == "worker" && argc == 9) {
             worker(context, mode(argv[8]));

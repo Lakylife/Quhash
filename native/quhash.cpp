@@ -1,6 +1,7 @@
 #include "quhash.hpp"
 
 #include <openssl/evp.h>
+#include <future>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -45,6 +46,27 @@ Digest row(Hasher& hash, const Digest& seed, std::uint32_t index) {
     return value;
 }
 
+// Rows are independent. Each thread fills its own range with a private hasher.
+std::vector<Digest> prepare(const Digest& seed, std::uint32_t count, unsigned threads) {
+    std::vector<Digest> rows(count);
+    const auto fill = [&rows, &seed](std::uint32_t begin, std::uint32_t end) {
+        Hasher hash;
+        for (auto i = begin; i < end; ++i) rows[i] = row(hash, seed, i);
+    };
+    // Futures from launch::async wait for their threads before the rows go away.
+    std::vector<std::future<void>> pending;
+    pending.reserve(threads);
+    std::uint32_t begin = 0;
+    for (auto left = threads; left > 1; --left) {
+        const auto end = begin + (count - begin) / left;
+        pending.push_back(std::async(std::launch::async, fill, begin, end));
+        begin = end;
+    }
+    fill(begin, count);  // The calling thread prepares the last part.
+    for (auto& part : pending) part.get();
+    return rows;
+}
+
 std::uint32_t read_word(const Digest& state) {
     return (std::uint32_t{state[4]} << 24) | (std::uint32_t{state[5]} << 16) |
            (std::uint32_t{state[6]} << 8) | state[7];
@@ -52,10 +74,11 @@ std::uint32_t read_word(const Digest& state) {
 
 }  // namespace
 
-Engine::Engine(const Context& context, Mode mode) : target_(context.target) {
+Engine::Engine(const Context& context, Mode mode, unsigned threads) : target_(context.target) {
     if (!context.network || target_ == Digest{} || (mode != Mode::full && mode != Mode::light)) {
         throw std::invalid_argument("Invalid network, target or mode");
     }
+    if (!threads || threads > 64) throw std::invalid_argument("Threads must be between 1 and 64");
     switch (context.profile) {
         case Profile::demo:  width_ = 1u << 9;  break;
         case Profile::lab:   width_ = 1u << 15; break;
@@ -69,17 +92,19 @@ Engine::Engine(const Context& context, Mode mode) : target_(context.target) {
     work_ = hash(std::string_view{"Quhash/1/work"}, seed_, big_endian(context.height),
                  context.header, target_);
     if (mode == Mode::full) {
-        std::vector<Digest> rows(8u * width_);
-        for (std::uint32_t i = 0; i < rows.size(); ++i) rows[i] = row(hash, seed_, i);
-        shared_table_ = std::make_shared<const std::vector<Digest>>(std::move(rows));
+        shared_table_ = std::make_shared<const std::vector<Digest>>(prepare(seed_, 8u * width_, threads));
     }
+}
+
+bool Engine::can_reuse_table(const Context& context) const {
+    return shared_table_ && same_epoch(Engine(context, Mode::light));
 }
 
 Engine Engine::reuse_table(const Context& context) const {
     if (!shared_table_) throw std::logic_error("A full engine is required to reuse a table");
     // Derive the new seed and work from the complete context without allocating rows.
     Engine next(context, Mode::light);
-    if (next.seed_ != seed_ || next.width_ != width_) {
+    if (!same_epoch(next)) {
         throw std::invalid_argument("Incompatible epoch, anchor, profile or network");
     }
     next.shared_table_ = shared_table_;

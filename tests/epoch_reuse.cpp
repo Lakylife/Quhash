@@ -1,7 +1,9 @@
 #include "quhash.hpp"
+#include "scan.hpp"
 
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 namespace {
@@ -13,6 +15,7 @@ void check(bool valid, const char* message) {
 }
 
 void reject(const Engine& source, const Context& other) {
+    if (other.target != Digest{}) check(!source.can_reuse_table(other), "Offered an incompatible table");
     try {
         (void)source.reuse_table(other);
     } catch (const std::invalid_argument&) {
@@ -34,6 +37,7 @@ Engine test_reuse(const Context& base, const Context& next) {
         rejected = true;
     }
     check(rejected, "Light mode cannot supply an epoch table");
+    check(!light.can_reuse_table(next) && full.can_reuse_table(next), "Incorrect reuse check");
 
     auto header = base;
     header.header[0] = 9;
@@ -70,6 +74,58 @@ Engine test_reuse(const Context& base, const Context& next) {
     check(full.batch(0, 4) == original && original == light.batch(0, 4), "Source job changed");
     return full.reuse_table(next);
 }
+
+void test_parallel_preparation(const Context& job) {
+    // 1,024 attempts read 32,768 rows, so a wrong part of the 4,096-row table shows up.
+    const auto reference = Engine(job).batch(0, 1024);
+    for (unsigned threads : {1u, 2u, 3u, 64u}) {
+        const Engine full(job, Mode::full, threads);
+        check(full.batch(0, 1024) == reference, "Parallel preparation changed the table");
+    }
+    for (unsigned threads : {0u, 65u}) {
+        bool rejected = false;
+        try {
+            (void)Engine(job, Mode::full, threads);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        check(rejected, "Accepted an invalid thread count");
+    }
+}
+
+void same_scan(const Scanner& scanner, const Context& job) {
+    const ScanRequest request{0, 600, 3};
+    const auto result = scanner.scan(request);
+    const auto reference = Scanner(job, Mode::light).scan(request);
+    check(result.hits == reference.hits && result.proof.has_value() == reference.proof.has_value(),
+          "Scan found different hits");
+    if (result.proof)
+        check(result.proof->nonce == reference.proof->nonce && result.proof->digest == reference.proof->digest,
+              "Scan found a different proof");
+}
+
+void test_scanner_reuse(Context first, Context last) {
+    first.target[0] = last.target[0] = 0;  // Expect about two hits in 600 attempts.
+    std::optional<Scanner> source(std::in_place, first, Mode::full, 2);
+    const auto next = source->reuse_table(last);
+    const Engine engine(first, Mode::full);
+    const Scanner from_engine(last, engine);
+    auto other = last;
+    other.height = 8192;
+    check(source->can_reuse_table(last) && !source->can_reuse_table(other), "Incorrect scanner reuse check");
+    check(next.table_bytes() == source->table_bytes(), "Scanner lost its table");
+    same_scan(*source, first);
+    source.reset();
+    same_scan(next, last);  // The new scanner keeps the shared table alive.
+    same_scan(from_engine, last);
+    bool rejected = false;
+    try {
+        (void)next.reuse_table(other);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    check(rejected, "Scanner accepted another epoch");
+}
 }  // namespace
 
 int main() {
@@ -78,6 +134,8 @@ int main() {
         first.target.fill(0xff);
         auto last = first;
         last.height = 8191;
+        test_parallel_preparation(first);
+        test_scanner_reuse(first, last);
         const auto survivor = test_reuse(first, last);
         constexpr auto nonce = std::numeric_limits<std::uint64_t>::max();
         check(survivor.digest(nonce) == quhash::Engine(last).digest(nonce), "Table lifetime error");

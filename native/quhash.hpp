@@ -25,10 +25,13 @@ struct Context {
 // allocates a table. A constructed engine can serve multiple read-only callers.
 class Engine {
 public:
-    explicit Engine(const Context& context, Mode mode = Mode::light);
+    // Full mode splits table preparation across 1 to 64 threads.
+    explicit Engine(const Context& context, Mode mode = Mode::light, unsigned threads = 1);
     // Recompute the job while sharing this full engine's immutable row storage.
     // A light source raises logic_error. An incompatible job raises invalid_argument.
     [[nodiscard]] Engine reuse_table(const Context& context) const;
+    // Check whether reuse_table would accept a valid context.
+    [[nodiscard]] bool can_reuse_table(const Context& context) const;
     bool shares_table_with(const Engine& other) const noexcept {
         return shared_table_ && shared_table_ == other.shared_table_;
     }
@@ -41,6 +44,10 @@ public:
     }
 
 private:
+    bool same_epoch(const Engine& other) const noexcept {
+        return seed_ == other.seed_ && width_ == other.width_;
+    }
+
     Digest seed_{}, work_{}, target_{};
     std::uint32_t width_{};
     std::shared_ptr<const std::vector<Digest>> shared_table_;

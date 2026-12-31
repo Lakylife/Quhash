@@ -8,6 +8,10 @@ import unittest
 import quhash as q
 
 
+def job_line(ctx):
+    return " ".join(["job", *(ctx[k] for k in ("height", "anchor", "header", "target"))]).encode()
+
+
 @unittest.skipUnless("QUHASH_NATIVE" in os.environ, "Set QUHASH_NATIVE to the absolute CLI path")
 class ScanTests(unittest.TestCase):
     def cli(self, ctx, action, *args, data=b"", status=0):
@@ -62,6 +66,27 @@ class ScanTests(unittest.TestCase):
         self.assertIsNone(rows[0]["proof"])
         self.assertEqual([r["setup_s"] for r in rows[1:]], [0, 0])
 
+    def test_worker_changes_jobs(self):
+        first = q.example()
+        same_epoch = dict(first, height="8191", header="ab" * 32, target="07" + "ff" * 31)
+        next_epoch = dict(same_epoch, height="8192", anchor="cd" * 32)
+        jobs = [(same_epoch, (0, 40, 3)), (next_epoch, (5, 40, 2)), (first, (182, 1, 1))]
+        lines = [b"182 1 1"]
+        for ctx, args in jobs:
+            lines += [job_line(ctx), " ".join(map(str, args)).encode()]
+        for mode, reused in [("full", [True, False, False]), ("light", [False] * 3)]:
+            with self.subTest(mode=mode):
+                rows = self.cli(first, "worker", mode, data=b"\n".join(lines))
+                self.assertEqual(len(rows), len(lines))
+                self.check_batch(rows[0], first, mode, 182, 1, 1)
+                for change, row, (ctx, args), reuse in zip(rows[1::2], rows[2::2], jobs, reused):
+                    self.assertEqual(set(change), {"height", "table_reused", "table_bytes", "setup_s"})
+                    self.assertEqual((change["height"], change["table_reused"]), (ctx["height"], reuse))
+                    self.assertEqual(change["table_bytes"], row["table_bytes"])
+                    self.assertGreater(change["setup_s"], 0)
+                    self.check_batch(row, ctx, mode, *args)
+                    self.assertEqual(row["setup_s"], 0)
+
     def test_invalid_ranges_and_worker_counts(self):
         for first, count, workers in [(0, 0, 1), (0, 65537, 1), (q.MAX, 2, 1),
                                        (0, 1, 0), (0, 1, 2), (0, 65, 65)]:
@@ -70,7 +95,11 @@ class ScanTests(unittest.TestCase):
                                           workers, status=2), [])
 
     def test_worker_stops_at_first_malformed_line(self):
-        for bad in (b"", b"0  1 1", b"00 1 1", b"0 1 1\x00", b"0 1 1 1", b"9" * 80):
+        job = job_line(q.example())
+        for bad in (b"", b"0  1 1", b"00 1 1", b"0 1 1\x00", b"0 1 1 1", b"9" * 80, b"9" * 300,
+                    b"job", b"job 1 1", b"jobs" + job[3:], job + b" ", job + b" 1", job[:-1],
+                    job.upper(), job.replace(b"4096", b"04096"), job[:-64] + b"0" * 64,
+                    job.rsplit(b" ", 1)[0]):
             with self.subTest(line=bad):
                 data = b"182 1 1\n" + bad + b"\n0 1 1\n"
                 row, = self.cli(q.example(), "worker", "light", data=data, status=2)
