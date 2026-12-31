@@ -51,11 +51,24 @@ class EnergyTests(unittest.TestCase):
                     report(source, key, rows)
                 self.assertIn(f"Timed operation | {timed}", out.getvalue())
 
-    def test_rejects_mixed_timed_operations(self):
+    def test_compares_cpu_digests_with_device_search(self):
+        source, key, rows = compare({"source": "synthetic", "devices": [
+            {"bench": result(timed="digests"), "wall_watts": 10, "label": "CPU"},
+            {"bench": result(timed="search"), "wall_watts": 20, "label": "GPU"}]})
+        self.assertEqual([row["attempts_per_joule"] for row in rows], [5, 2.5])
+        out = StringIO()
+        with redirect_stdout(out):
+            report(source, key, rows)
+        self.assertIn("compute every attempt", out.getvalue())
+        cpu, gpu = out.getvalue().split("\nGPU")
+        self.assertIn("Timed operation | digests", cpu)
+        self.assertIn("Timed operation | search", gpu)
+
+    def test_rejects_unlabeled_timings_beside_labeled_ones(self):
         legacy, digests, search = result(), result(timed="digests"), result(timed="search")
-        for first, second in [(digests, search), (legacy, digests), (search, legacy)]:
+        for first, second in [(legacy, digests), (search, legacy)]:
             with self.subTest(first=first.get("timed"), second=second.get("timed")):
-                with self.assertRaisesRegex(ValueError, "same timed operation"):
+                with self.assertRaisesRegex(ValueError, "without a timed field"):
                     compare({"source": "synthetic", "devices": [
                         {"bench": first, "wall_watts": 10, "label": "A"},
                         {"bench": second, "wall_watts": 20, "label": "B"}]})

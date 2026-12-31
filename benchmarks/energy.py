@@ -90,8 +90,10 @@ def compare(manifest, directory=Path(".")):
         key, row = measure(bench, entry.get("wall_watts"))
         require(context is None or key == context,
                 "All devices must use the same protocol, profile and batch_size")
-        require(not results or row["timed"] == results[0]["timed"],
-                "All benchmarks must use the same timed operation. Compare legacy files separately.")
+        # CPUs time returned digests and devices time their own search. Both cover every
+        # attempt. A file without the field may also include conversion overhead.
+        require(not results or (row["timed"] is None) == (results[0]["timed"] is None),
+                "Compare files without a timed field separately")
         context = key
         label = text(entry.get("label", row["device"]), "device label")
         require(label.casefold() not in labels, "Use a unique label for each device")
@@ -104,11 +106,13 @@ def report(source, context, results):
     protocol, profile, batch = context
     print(SOURCES[source])
     print(f"{protocol} | Profile {profile} | {batch} attempts per batch")
-    print(f"Timed operation | {results[0].get('timed') or 'unspecified (legacy)'}")
     print("Energy estimates use average system power at the wall over all timed batches.")
     print("Setup, warm-up and correctness checks are excluded. This tool does not measure power.")
+    if len({row["timed"] for row in results}) > 1:
+        print("Digests and search both compute every attempt. Search returns only the first hit.")
     for row in results:
         print(f"\n{row['label']}" + (f" ({row['device']})" if row['label'] != row['device'] else ""))
+        print(f"  Timed operation | {row['timed'] or 'unspecified (legacy)'}")
         print(f"  {row['watts']:.6g} W at the wall | {row['median']:.6g} median attempts/s")
         print(f"  {row['attempts_per_joule']:.6g} attempts/J | {row['joules_per_attempt']:.6g} J/attempt")
 

@@ -6,7 +6,7 @@ python -m benchmarks.energy examples/power.json
 
 The supplied [manifest](../examples/power.json) is fictional. It demonstrates how a higher attempt rate can coincide with lower energy efficiency.
 
-Compare runs with the same protocol, profile, batch size and `timed` field. Python and native CPU benchmarks set `timed` to `digests` because they return every digest. OpenCL, CUDA and Metal benchmarks set it to `search` because they check the target on the device and return the first qualifying nonce or no match. The report names the timed operation and rejects mixed methods.
+Compare runs with the same protocol, profile and batch size. Python and native CPU benchmarks set `timed` to `digests` because they return every digest. OpenCL, CUDA and Metal benchmarks set it to `search` because they check the target on the device and return the first qualifying nonce or no match. Both compute every attempt in the batch, so one report can compare a CPU with a GPU. It names the timed operation of each device.
 
 Older files that omit `timed` can be compared only with other files that omit it. The report labels these runs `unspecified (legacy)`. Check how they were measured before drawing conclusions. An explicit `null` or an unknown value is invalid.
 
