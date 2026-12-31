@@ -6,13 +6,13 @@ These runs used commit `01e2494` on 31 December 2026. Each benchmark computed ni
 | --- | --- | --- | ---: | ---: | --- |
 | AMD Radeon Pro 555X | Metal | `lab`, 8 MiB | 0.25 s | 2,280,592 | [JSON](../examples/metal-lab.json) |
 | AMD Radeon Pro 555X | Metal | `field`, 1 GiB | 6.81 s | 2,238,262 | [JSON](../examples/metal-field.json) |
-| Intel Core i3-8100, one thread | C++ | `field`, 1 GiB | 144.97 s | 52,433 | [JSON](../examples/native-field-macos.json) |
+| Intel Core i3-8100 | C++ | `field`, 1 GiB | 144.97 s | 52,433 | [JSON](../examples/native-field-macos.json) |
 
 The host was an Intel iMac with Darwin 24.6.0, Python 3.15.2, PyObjC 13.1, CMake 4.5.2 and OpenSSL 3.5.10.
 
 The `field` table is 128 times larger than the `lab` table. The Metal rate fell by 1.9 percent.
 
-The CPU figures are indicative. The processor did not hold a constant speed. Its batches took between 1.21 and 1.57 seconds, and the program requested all four hardware threads for table preparation.
+The C++ benchmark requests every hardware thread for table preparation and computes attempts on one thread. Its figures are indicative because the processor did not hold a constant speed. The batches took between 1.21 and 1.57 seconds.
 
 ## Checks that passed
 

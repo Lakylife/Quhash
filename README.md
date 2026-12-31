@@ -60,9 +60,23 @@ python3 quhash.py bench --profile demo --backend full --count 1024 --runs 5
 python3 -m native.runner bench --profile demo --mode full --count 1024 --runs 5
 ```
 
-Compare runs using the same profile and batch size. Record setup time separately from steady-state throughput. The [energy guide](docs/energy.md) explains how to include external power measurements. The [recorded results](docs/results.md) list the devices tested so far.
+Compare runs using the same profile and batch size. Record setup time separately from steady-state throughput. The [energy guide](docs/energy.md) explains how to include external power measurements.
 
 Hardware fairness, resistance to specialized devices and post-quantum security remain unproven. The test vectors establish implementation compatibility only. This prototype has no independent security certification.
+
+## Results on real hardware
+
+All rates below come from one Intel iMac, measured on 31 December 2026. Each is the median of nine batches of 65,536 attempts.
+
+| Device | Backend | Profile | Table preparation | Attempts per second |
+| --- | --- | --- | ---: | ---: |
+| AMD Radeon Pro 555X | Metal | `lab`, 8 MiB | 0.25 s | 2,280,592 |
+| AMD Radeon Pro 555X | Metal | `field`, 1 GiB | 6.81 s | 2,238,262 |
+| Intel Core i3-8100 | C++ | `field`, 1 GiB | 144.97 s | 52,433 |
+
+The C++ benchmark computes attempts on one thread. Its figures are indicative because the processor did not hold a constant speed.
+
+The complete project check passed on the same computer, including the Metal device test. The CUDA and OpenCL backends have not run on a physical GPU yet. See the [recorded results](docs/results.md) for the conditions and raw data.
 
 ## License
 
