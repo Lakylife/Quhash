@@ -4,6 +4,8 @@ The CUDA and Metal adapters use the existing [Quhash/1 kernels](../quhash.cl). T
 
 Run these examples from the repository root in a virtual environment. Start with the small `demo` profile. Each adapter requires its own compatible hardware and driver. A missing backend stops the command.
 
+For direct Python use, construct the job with `quhash.Job.parse(context)`. All three adapters validate the profile, table size, 32-byte inputs and positive target before device discovery. Explicit indices must be nonnegative integers.
+
 ## OpenCL
 
 Install a suitable OpenCL 1.2 driver and the optional Python bindings. Select an index reported by the [OpenCL backend](../opencl_backend.py).
@@ -16,6 +18,8 @@ python3 quhash.py bench --backend opencl --device 0 --profile lab --count 2048 -
 ```
 
 The default selection requires a GPU. An explicit index also permits CPU OpenCL devices. Check the reported device type before interpreting measurements. The `field` profile needs a single allocation of at least 1 GiB in addition to the other buffers.
+
+Threads can share an OpenCL instance. Each `batch()` call holds the instance lock from kernel launch through the blocking readback because both the kernel arguments and the output buffer are shared. The [portable tests](../tests/test_opencl.py) exercise this behavior with a simulated device.
 
 ## Apple Metal
 
@@ -72,6 +76,8 @@ python tools/check.py --cuda-device 0
 python tools/check.py --opencl-device 0
 ```
 
-The commands are alternatives. Each report lists every skipped test. Core tests and selected runtime tests must pass. Windows may skip the two host shader tests when their compiler environment is unavailable. Use `--require-all` only when all optional runtimes, compilers and selected devices are present. A CPU OpenCL device can check correctness but cannot supply GPU measurements.
+The commands are alternatives. Each report lists every skipped test. Core tests and selected runtime tests must pass. Each selected backend also checks a small batch against the Python reference with the 8 MiB `lab` table, which requires multiple preparation launches. A CPU OpenCL device can check correctness but cannot supply GPU measurements.
+
+For cross-platform testing, select the available devices on each host and collect the reports separately. Windows may skip the two host shader tests when their compiler environment is unavailable. The `--require-all` flag forbids every skip and requires OpenCL, CUDA and Metal on the same host.
 
 Before comparing speeds, require a valid demo proof with nonce 182 and passing hardware checks. Use identical profiles and batch sizes. Record the device, driver, runtime, warm-up, batch durations, setup time and power source. See [energy measurements](energy.md).

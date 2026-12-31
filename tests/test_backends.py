@@ -8,6 +8,10 @@ from unittest.mock import patch
 
 import quhash as q
 
+ADAPTERS = (("opencl", "opencl_backend", "OpenCL"),
+            ("cuda", "gpu.cuda", "CUDA"),
+            ("metal", "gpu.metal", "Metal"))
+
 
 class BackendSelection(unittest.TestCase):
     def cli(self, *args):
@@ -17,8 +21,8 @@ class BackendSelection(unittest.TestCase):
         return json.loads(buf.getvalue())
 
     def test_device_lists(self):
-        for backend in ("cuda", "metal"):
-            with self.subTest(backend=backend), patch(f"gpu.{backend}.devices") as devices:
+        for backend, module, _ in ADAPTERS:
+            with self.subTest(backend=backend), patch(f"{module}.devices") as devices:
                 devices.return_value = [{"index": 2, "type": "GPU", "name": "fixture"}]
                 self.assertEqual(self.cli("devices", "--backend", backend), devices.return_value)
                 devices.assert_called_once_with()
@@ -29,8 +33,8 @@ class BackendSelection(unittest.TestCase):
                 self.cli("bench", "--backend", backend, "--device", "0")
 
     def test_demo_dispatch(self):
-        for backend, name in (("cuda", "CUDA"), ("metal", "Metal")):
-            with self.subTest(backend=backend), patch(f"gpu.{backend}.{name}") as engine:
+        for backend, module, name in ADAPTERS:
+            with self.subTest(backend=backend), patch(f"{module}.{name}") as engine:
                 engine.side_effect = lambda job, index: q.CPU(job, full=True)
                 result = self.cli("demo", "--backend", backend, "--device", "3")
                 engine.assert_called_once_with(q.Job.parse(q.example()), 3)
@@ -38,8 +42,8 @@ class BackendSelection(unittest.TestCase):
                 self.assertEqual(result["proof"]["nonce"], "182")
 
     def test_backend_errors_never_switch_to_cpu(self):
-        for backend, name in (("cuda", "CUDA"), ("metal", "Metal")):
-            with patch(f"gpu.{backend}.{name}", side_effect=RuntimeError("unavailable")):
+        for backend, module, name in ADAPTERS:
+            with patch(f"{module}.{name}", side_effect=RuntimeError("unavailable")):
                 with self.assertRaisesRegex(RuntimeError, "unavailable"):
                     self.cli("bench", "--backend", backend)
         with self.assertRaises(ValueError):

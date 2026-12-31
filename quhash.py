@@ -100,6 +100,20 @@ class Job:
         return h(b"Quhash/1/final" + self.work + state)
 
 
+def validate_device_job(job):
+    """Validate buffer sizes and profile constraints before contacting a device."""
+    # Check the data itself. The CLI loads Job as __main__.Job.
+    log_rows = getattr(job, "log_rows", None)
+    require(type(log_rows) is int and log_rows in {n for _, n in PROFILES.values()},
+            "Invalid device job profile")
+    size = getattr(job, "size", None)
+    require(type(size) is int and size == 32 << log_rows, "Invalid device table size")
+    for field in ("seed", "work", "target"):
+        value = getattr(job, field, None)
+        require(type(value) is bytes and len(value) == 32, f"Invalid device job {field}")
+    require(any(job.target), "The target must be positive")
+
+
 def verify(context, proof):
     """The verifier supplies context independently. Never accept it from the proof."""
     try:
@@ -138,15 +152,18 @@ class CPU:
 
 
 def solve(context, engine, first, count, batch=128):
+    """Search only with an engine prepared for the supplied context."""
     window(first, count)
     require(type(batch) is int and 1 <= batch <= 65536)
+    job = Job.parse(context)
+    require(job == engine.job, "Engine job does not match the supplied context")
     stop = first + count
     for start in range(first, stop, batch):
         size = min(batch, stop - start)
         values = engine.batch(start, size)
         require(len(values) == size, "Device returned an incomplete batch")
         for i, value in enumerate(values):
-            if value <= engine.job.target:
+            if value <= job.target:
                 proof = {"nonce": str(start + i), "digest": value.hex()}
                 require(verify(context, proof), "Result disagrees with the light verifier")
                 return proof

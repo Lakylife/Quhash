@@ -83,8 +83,9 @@ def _needed(value, label, error=None):
 def _device(mtl, index):
     if index is None:
         return _needed(mtl.MTLCreateSystemDefaultDevice(), "the default device")
+    q.require(type(index) is int and index >= 0, "Invalid Metal device index")
     pool = mtl.MTLCopyAllDevices()
-    q.require(type(index) is int and 0 <= index < len(pool), "Unknown Metal device index")
+    q.require(index < len(pool), "Unknown Metal device index")
     return pool[index]
 
 
@@ -106,10 +107,7 @@ class Metal:
     """One reusable table and one serialized, shared readback buffer per job."""
 
     def __init__(self, job, index=None):
-        q.require(type(job.log_rows) is int and job.log_rows in {n for _, n in q.PROFILES.values()}
-                  and job.size == 32 << job.log_rows
-                  and all(type(v) is bytes and len(v) == 32 for v in (job.seed, job.work)),
-                  "Invalid Metal job")
+        q.validate_device_job(job)
         self.job = job
         self._lock = threading.Lock()
         self._mtl, self._objc = _bindings()

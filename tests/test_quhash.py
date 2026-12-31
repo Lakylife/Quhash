@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import quhash as q
 
@@ -35,6 +36,16 @@ class Reference(unittest.TestCase):
         self.assertIsNone(q.solve(q.example(), self.cpu, 0, 182))
         self.assertEqual(q.solve(q.example(), self.cpu, 0, 183), PROOF)
         self.assertTrue(q.verify(q.example(), PROOF))
+
+    def test_solve_rejects_mismatched_engine_before_scanning(self):
+        context = q.example()
+        for change in (dict(height="4097"), dict(profile="lab"), dict(target="ff" * 32)):
+            stale = q.CPU(q.Job.parse(dict(context, **change)))
+            with self.subTest(change=change), patch.object(stale, "batch") as batch:
+                with self.assertRaisesRegex(ValueError, "context"):
+                    q.solve(context, stale, 182, 1)
+                batch.assert_not_called()
+        self.assertEqual(q.solve(context, self.cpu, 182, 1), PROOF)
 
     def test_proof_cannot_change_context(self):
         for name, value in [("network", 2), ("height", "4097"), ("header", "ab"*32),
@@ -102,6 +113,15 @@ class Reference(unittest.TestCase):
                     q.load(p)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_node_import_from_stdin(self):
+        program = """import {digest, verify} from './verify.mjs';
+        console.log(typeof digest, typeof verify);"""
+        result = subprocess.run(["node", "--input-type=module", "-"], cwd=HERE,
+                                input=program, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "function function")
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
     def test_node_verifier(self):
         program = """import {digest} from './verify.mjs';
         import {readFileSync} from 'node:fs';
@@ -123,7 +143,11 @@ class Reference(unittest.TestCase):
     @unittest.skipUnless("QUHASH_TEST_DEVICE" in os.environ, "Set QUHASH_TEST_DEVICE to run the OpenCL test")
     def test_opencl(self):
         from opencl_backend import OpenCL
-        engine = OpenCL(self.job,int(os.environ["QUHASH_TEST_DEVICE"]))
+        index = int(os.environ["QUHASH_TEST_DEVICE"])
+        engine = OpenCL(self.job, index)
         for start in [0,2**32-32,q.MAX-63]:
             self.assertEqual(engine.batch(start,64), self.cpu.batch(start,64))
         self.assertEqual(q.solve(q.example(),engine,0,256),PROOF)
+        # A lab table spans multiple prepare launches with nonzero offsets.
+        lab = q.Job.parse(q.example("lab"))
+        self.assertEqual(OpenCL(lab, index).batch(2**32 - 2, 5), q.CPU(lab).batch(2**32 - 2, 5))

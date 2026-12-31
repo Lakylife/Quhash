@@ -114,7 +114,8 @@ int main() {
 
     @unittest.skipUnless("QUHASH_CUDA_DEVICE" in os.environ, "Set QUHASH_CUDA_DEVICE for NVIDIA hardware")
     def test_cuda_device(self):
-        engine = cuda.CUDA(self.job, int(os.environ["QUHASH_CUDA_DEVICE"]))
+        index = int(os.environ["QUHASH_CUDA_DEVICE"])
+        engine = cuda.CUDA(self.job, index)
         reference = q.CPU(self.job)
         self.assertIs(engine.job, self.job)
         for first, count in [(0, 1), (0, 183), (2**32-1, 3), (q.MAX-128, 129), (q.MAX, 1)]:
@@ -122,3 +123,6 @@ int main() {
                 result = engine.batch(first, count)
                 self.assertTrue(all(type(d) is bytes for d in result))
                 self.assertEqual(result, reference.batch(first, count))
+        # The lab table spans multiple prepare launches on the device.
+        lab = q.Job.parse(q.example("lab"))
+        self.assertEqual(cuda.CUDA(lab, index).batch(2**32 - 2, 5), q.CPU(lab).batch(2**32 - 2, 5))

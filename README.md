@@ -23,6 +23,10 @@ node verify.mjs context.json proof.json
 
 Use a context derived independently of the submitted proof. An application must decide which inputs it expects and how to obtain them.
 
+When calling Python directly, build the engine from the context you will pass to `solve`.
+If they disagree, `solve` raises `ValueError` before the first batch. A return value of
+`None` means the search completed without finding a proof in the requested range.
+
 ## Choose an implementation
 
 | Implementation | Use |
@@ -43,6 +47,10 @@ python3 -B tools/check.py
 ```
 
 The checker builds the native library and executable, runs CTest, verifies the demo proof and runs the Python suite. This includes [published vectors](tests/test_quhash.py) and [cross-implementation checks](tests/test_native.py). The report lists any skipped device tests. Select a device explicitly to require its runtime test.
+
+Use a maintained Node.js release such as 24. The verifier also supports Node.js 20,
+including imports from standard input. For tests on physical devices, follow the
+[backend instructions](docs/gpu.md).
 
 ## Measure performance
 

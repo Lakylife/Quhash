@@ -119,7 +119,19 @@ function readObject(path) {
   }
 }
 
-if (import.meta.main ?? (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)) {
+function isMain() {
+  if (import.meta.main !== undefined) return import.meta.main;
+  // On older Node releases stdin and eval can put a non-path in argv[1].
+  const entry = process.argv[1];
+  if (!entry || entry === '-') return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(entry)).href;
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
   if (process.argv.length !== 4) {
     console.error('Usage: node verify.mjs context.json proof.json');
     process.exitCode = 2;

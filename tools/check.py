@@ -26,7 +26,8 @@ DEVICES = {
     "metal": "tests.test_metal.MetalTests.test_real_metal",
 }
 CORE = {"tests.test_backends", "tests.test_check", "tests.test_cuda", "tests.test_energy",
-        "tests.test_metal", "tests.test_native", "tests.test_quhash", "tests.test_scan"}
+        "tests.test_metal", "tests.test_native", "tests.test_opencl", "tests.test_quhash",
+        "tests.test_scan"}
 NATIVE = {"native.digest", "native.proof", "native.reject", "native.full",
           "native.interoperability", "native.epoch_reuse", "native.scan"}
 

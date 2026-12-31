@@ -153,12 +153,16 @@ int main() {
     @unittest.skipUnless("QUHASH_METAL_DEVICE" in os.environ,
                          "Set QUHASH_METAL_DEVICE to default or a device index on macOS")
     def test_real_metal(self):
-        index = os.environ["QUHASH_METAL_DEVICE"]
-        engine = metal.Metal(self.job, None if index == "default" else int(index))
+        selected = os.environ["QUHASH_METAL_DEVICE"]
+        index = None if selected == "default" else int(selected)
+        engine = metal.Metal(self.job, index)
         cpu = q.CPU(self.job, full=True)
         for first, count in [(0, 1), (2**32 - 3, 7), (q.MAX - 64, 65), (0, 16385)]:
             self.assertEqual(engine.batch(first, count), cpu.batch(first, count))
         self.assertEqual(q.solve(q.example(), engine, 0, 256)["nonce"], "182")
+        # The lab table spans multiple prepare launches on the device.
+        lab = q.Job.parse(q.example("lab"))
+        self.assertEqual(metal.Metal(lab, index).batch(2**32 - 2, 5), q.CPU(lab).batch(2**32 - 2, 5))
 
 
 if __name__ == "__main__":

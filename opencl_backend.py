@@ -1,10 +1,21 @@
 """Optional OpenCL 1.2 backend. No network, persistence or background tasks."""
 from pathlib import Path
-import numpy as np
-import pyopencl as cl
+import threading
+
+import quhash as q
+
+try:
+    import numpy as np
+    import pyopencl as cl
+except ImportError:
+    cl = np = None
+
+_OUTPUT = 32 * 65536
 
 
 def _all():
+    if cl is None:
+        raise RuntimeError("OpenCL requires NumPy and PyOpenCL")
     try:
         return [d for p in cl.get_platforms() for d in p.get_devices() if d.available]
     except cl.Error as e:
@@ -26,24 +37,27 @@ def devices():
 
 
 def _pick(index):
+    q.require(index is None or (type(index) is int and index >= 0), "Invalid OpenCL device index")
     pool = _all()
     if index is None:
         for device in pool:
             if device.type & cl.device_type.GPU:
                 return device
         raise RuntimeError("No GPU found. Use the devices command and select a CPU with --device.")
-    if not 0 <= index < len(pool):
+    if index >= len(pool):
         raise ValueError("Unknown device index")
     return pool[index]
 
 
 class OpenCL:
     def __init__(self, job, index=None):
+        q.validate_device_job(job)
         d = _pick(index)
-        if job.size > min(d.max_mem_alloc_size, d.global_mem_size - (4 << 20)):
+        if max(job.size, _OUTPUT) > d.max_mem_alloc_size or job.size + (4 << 20) > d.global_mem_size:
             raise ValueError("Profile exceeds the device memory or single allocation limit")
         self.job = job
         self.name = f"{_kind(d)} / {d.name.strip()} / {d.driver_version}"
+        self._lock = threading.Lock()
         flags = cl.mem_flags
         try:
             self.ctx = cl.Context([d])
@@ -56,7 +70,7 @@ class OpenCL:
             seed = cl.Buffer(self.ctx, ro, hostbuf=job.seed)
             self.work = cl.Buffer(self.ctx, ro, hostbuf=job.work)
             self.table = cl.Buffer(self.ctx, flags.READ_WRITE, job.size)
-            self.output = cl.Buffer(self.ctx, flags.WRITE_ONLY, 32 * 65536)
+            self.output = cl.Buffer(self.ctx, flags.WRITE_ONLY, _OUTPUT)
             rows = 1 << job.log_rows
             # Keep each launch short even for a slow display device.
             chunk = min(rows, 32768)
@@ -67,14 +81,14 @@ class OpenCL:
             raise RuntimeError(f"OpenCL setup failed | {e}") from e
 
     def batch(self, first, count):
-        if (type(first) is not int or type(count) is not int or first < 0
-                or not 1 <= count <= 65536 or first + count > 2**64):
-            raise ValueError("Invalid nonce range")
+        q.window(first, count)
         out = bytearray(count * 32)
         try:
-            self.evaluate(self.queue, (count,), None, self.work, self.table,
-                          np.uint32(self.job.log_rows), np.uint64(first), self.output)
-            cl.enqueue_copy(self.queue, out, self.output, is_blocking=True)
+            # The kernel's arguments and output buffer are shared by all callers.
+            with self._lock:
+                self.evaluate(self.queue, (count,), None, self.work, self.table,
+                              np.uint32(self.job.log_rows), np.uint64(first), self.output)
+                cl.enqueue_copy(self.queue, out, self.output, is_blocking=True)
         except cl.Error as e:
             raise RuntimeError(f"OpenCL execution failed | {e}") from e
         return [bytes(out[i:i+32]) for i in range(0, len(out), 32)]

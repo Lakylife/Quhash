@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 
-from quhash import PROFILES, window
+from quhash import validate_device_job, window
 
 
 _THREADS = 128
@@ -74,10 +74,7 @@ class CUDA:
         index = 0 if index is None else index
         if type(index) is not int or index < 0:
             raise ValueError("Invalid CUDA device index")
-        if (type(job.log_rows) is not int or job.log_rows not in {v[1] for v in PROFILES.values()}
-                or job.size != 32 << job.log_rows or any(
-                    type(v) is not bytes or len(v) != 32 for v in (job.seed, job.work))):
-            raise ValueError("Invalid Quhash job for CUDA")
+        validate_device_job(job)
         cp = self._cp = _cupy()
         if index >= cp.cuda.runtime.getDeviceCount():
             raise ValueError(f"CUDA device {index} is unavailable")
