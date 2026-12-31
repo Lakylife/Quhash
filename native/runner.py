@@ -26,10 +26,17 @@ def invoke(binary, action, context, *extra):
     q.Job.parse(context)
     command = [binary, action, context["profile"], str(context["network"]), context["height"],
                context["anchor"], context["header"], context["target"], *map(str, extra)]
-    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise RuntimeError(f"Native {action} failed: {error}") from error
     if action == "verify" and result.returncode in (0, 1):
         return result.returncode == 0
-    q.require(result.returncode == 0, result.stderr.strip() or f"Native {action} failed")
+    if result.returncode:
+        message = result.stderr.strip() or f"Native {action} failed (exit {result.returncode})"
+        if result.returncode == 2:
+            raise ValueError(message)
+        raise RuntimeError(message)
     return result.stdout
 
 
@@ -38,7 +45,8 @@ def verify(binary, context, proof):
     nonce = q.decimal64(proof["nonce"])
     q.hex32(proof["digest"])
     valid = invoke(binary, "verify", context, nonce, proof["digest"])
-    q.require(valid == q.verify(context, proof), "Native and Python verifiers disagree")
+    if valid != q.verify(context, proof):
+        raise RuntimeError("Native and Python verifiers disagree")
     return valid
 
 
@@ -55,7 +63,7 @@ def demo(binary):
     return {"context": context, "proof": proof, "verified": True}
 
 
-def main():
+def _run(argv):
     parser = argparse.ArgumentParser(description="Quhash | local native runner")
     parser.add_argument("--binary", help="Path to the executable (overrides QUHASH_NATIVE)")
     actions = parser.add_subparsers(dest="action", required=True)
@@ -71,7 +79,7 @@ def main():
     bench.add_argument("--mode", choices=("full", "light"), default="full")
     bench.add_argument("--count", type=int, default=256)
     bench.add_argument("--runs", type=int, default=5)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     binary = find_binary(args.binary)
     if args.action == "demo":
         q.show(demo(binary))
@@ -96,9 +104,16 @@ def main():
     return 0
 
 
-if __name__ == "__main__":
+def main(argv=None):
     try:
-        sys.exit(main())
-    except (OSError, ValueError, RecursionError, MemoryError) as error:
+        return _run(argv)
+    except (OSError, ValueError, RecursionError) as error:
+        print(f"Quhash | {error}", file=sys.stderr)
+        return 2
+    except (RuntimeError, MemoryError) as error:
         print(f"Quhash | {error or 'Out of memory'}", file=sys.stderr)
-        sys.exit(2)
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

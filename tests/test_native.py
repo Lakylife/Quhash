@@ -1,4 +1,6 @@
 """Cross-check the optional C++ CLI against the Quhash/1 Python reference."""
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 import math
 import os
@@ -8,9 +10,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import quhash as q
 from benchmarks.energy import measure
+from native import runner as native_runner
 from tests.test_quhash import KNOWN
 
 
@@ -84,6 +88,35 @@ class NativeTests(unittest.TestCase):
         for args in [("light", 0, 2), ("light", 1, 0), ("full", 1, 31), ("other", 1, 2)]:
             with self.subTest(bench=args):
                 self.cli("bench", q.example(), *args, status=2)
+
+    def test_write_failures_are_runtime_errors(self):
+        ctx = q.example()
+        fields = [str(ctx[k]) for k in ("profile", "network", "height", "anchor", "header", "target")]
+        commands = [
+            ["--help"], ["digest", *fields, "182"], ["batch", *fields, "0", "1", "light"],
+            ["bench", *fields, "light", "1", "1"], ["scan", *fields, "0", "1", "light", "1"],
+            ["worker", *fields, "light"], ["verify", *fields, "182", KNOWN[0][3]],
+            ["verify", *fields, "183", KNOWN[0][3]],
+        ]
+        # A read-only file makes even a buffered, single-line write fail on flush.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "read-only"
+            path.touch()
+            for args in commands:
+                with self.subTest(args=args), path.open("rb") as sink:
+                    result = subprocess.run([os.environ["QUHASH_NATIVE"], *args],
+                                            input=b"0 1 1\n", stdout=sink,
+                                            stderr=subprocess.PIPE, timeout=15)
+                    self.assertEqual(result.returncode, 3, result.stderr)
+                    self.assertIn(b"Unable to write", result.stderr)
+
+    def test_runner_preserves_native_errors(self):
+        for status in (2, 3):
+            failure = subprocess.CompletedProcess([], status, "", "Native process failed")
+            with self.subTest(status=status), patch("native.runner.subprocess.run", return_value=failure):
+                with redirect_stderr(StringIO()) as errors:
+                    self.assertEqual(native_runner.main(["demo"]), status)
+                self.assertIn(failure.stderr, errors.getvalue())
 
     def test_benchmark_compatible_with_energy_report(self):
         ctx = q.example()

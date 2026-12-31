@@ -13,7 +13,7 @@ ctest --test-dir build -C Release --output-on-failure
 python3 -m native.runner demo
 ```
 
-CMake always builds a static library and a console executable. With `BUILD_TESTING` enabled, five CTest checks exercise the CLI and one checks shared epoch tables. If CMake finds Python 3.10 or later it also runs the Python interoperability suite. The three-way comparison uses Node.js when installed.
+CMake always builds a static library and a console executable. With `BUILD_TESTING` enabled, five CTest checks exercise the CLI and one checks shared epoch tables. The rejection check requires exit code 1 and the expected response. If CMake finds Python 3.10 or later it also runs the interoperability, parallel scan and persistent worker tests. The three-way comparison uses Node.js when installed.
 
 - **Linux** requires OpenSSL headers and the Crypto library. Use a matching development package for the target architecture.
 - **macOS** requires a C++17 toolchain and OpenSSL 3 for the selected architecture. If you have Homebrew's `openssl@3`, add `-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"` to the first command.
@@ -72,7 +72,9 @@ The [scanner](../native/scan.hpp) uses one immutable engine and up to 64 workers
 
 Each batch needs at least one attempt per worker. The reply includes all part ranges, timings, hit counts and the lowest qualifying proof or null. A persistent worker reads one request per line and exits on end of input. Only its first reply includes setup time.
 
-Exit codes are 0 for success, 1 for an invalid proof, 2 for malformed arguments and 3 for runtime errors. Count is limited to 1 through 65,536, runs to 1 through 30, and each nonce must fit in an unsigned 64-bit integer.
+Exit codes are 0 for success, 1 for an invalid proof, 2 for malformed arguments and 3 for runtime errors. The CLI flushes standard output before returning a result and after each worker reply. A failed write returns 3, even when verifying an invalid proof. The Python runner preserves native exit codes 2 and 3.
+
+Count is limited to 1 through 65,536, runs to 1 through 30, and each nonce must fit in an unsigned 64-bit integer.
 
 CMake consumers can link the `Quhash::quhash` target after adding this project as a subdirectory. Include `quhash.hpp` and construct `quhash::Engine` with an independently assembled `quhash::Context`. Its default mode is light. The engine is bound to the context used at construction. Create a new engine when the job changes.
 

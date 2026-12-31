@@ -31,8 +31,9 @@ if(BUILD_TESTING)
     add_test(NAME native.digest COMMAND quhash-native digest ${demo} 182)
     set_tests_properties(native.digest PROPERTIES PASS_REGULAR_EXPRESSION "${proof}")
     add_test(NAME native.proof COMMAND quhash-native verify ${demo} 182 ${proof})
-    add_test(NAME native.reject COMMAND quhash-native verify ${demo} 183 ${proof})
-    set_tests_properties(native.reject PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME native.reject COMMAND "${CMAKE_COMMAND}"
+        "-DBINARY=$<TARGET_FILE:quhash-native>" "-DCONTEXT=${demo}" "-DPROOF=${proof}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_reject.cmake")
     add_test(NAME native.full COMMAND quhash-native batch ${demo} 182 1 full)
     set_tests_properties(native.full PROPERTIES PASS_REGULAR_EXPRESSION "${proof}")
 
@@ -49,7 +50,7 @@ if(BUILD_TESTING)
     if(Python3_Interpreter_FOUND)
         add_test(NAME native.interoperability COMMAND "${CMAKE_COMMAND}" -E env
             "QUHASH_NATIVE=$<TARGET_FILE:quhash-native>"
-            "${Python3_EXECUTABLE}" -B -m unittest -v tests.test_native)
+            "${Python3_EXECUTABLE}" -B -m unittest -v tests.test_native tests.test_scan)
         set_tests_properties(native.interoperability PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
     endif()

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <csignal>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -102,6 +103,10 @@ void bench(const Context& context, View label, Mode backend, std::uint32_t count
     std::cout << R"(],"median_attempts_s":)" << count / middle << "}\n";
 }
 
+void flush_output() {
+    if (!std::cout.flush()) throw std::runtime_error("Unable to write command output");
+}
+
 void emit_scan(const Scanner& scanner, const ScanRequest& request, double setup) {
     const auto result = scanner.scan(request);
     std::cout << std::setprecision(17) << R"({"first":")" << request.first
@@ -122,8 +127,8 @@ void emit_scan(const Scanner& scanner, const ScanRequest& request, double setup)
         std::cout << R"({"first":")" << part.first << R"(","count":)" << part.count
                   << R"(,"elapsed_s":)" << part.elapsed_s << R"(,"hits":)" << part.hits << '}';
     }
-    std::cout << "]}" << std::endl;
-    if (!std::cout) throw std::runtime_error("Unable to write scan result");
+    std::cout << "]}\n";
+    flush_output();  // A persistent worker must deliver each reply before the next request.
 }
 
 ScanRequest parse_line(View line) {
@@ -162,9 +167,14 @@ constexpr View usage =
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef SIGPIPE
+    // Let a closed output pipe follow the same error path as a failed file write.
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
     try {
         if (argc == 2 && View(argv[1]) == "--help") {
             std::cout << usage;
+            flush_output();
             return 0;
         }
         if (argc < 9 || argc > 12) throw std::invalid_argument(std::string(usage));
@@ -179,6 +189,7 @@ int main(int argc, char** argv) {
             const auto claimed = decode(argv[9]);
             const bool valid = Engine(context).verify(nonce, claimed);
             std::cout << (valid ? "Valid proof.\n" : "Invalid proof.\n");
+            flush_output();
             return valid ? 0 : 1;
         } else if (action == "batch" && argc == 11) {
             const auto first = number<std::uint64_t>(argv[8]);
@@ -199,6 +210,7 @@ int main(int argc, char** argv) {
         } else {
             throw std::invalid_argument(std::string(usage));
         }
+        flush_output();
         return 0;
     } catch (const std::invalid_argument& error) {
         std::cerr << "Input error | " << error.what() << '\n';
