@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 
-from quhash import validate_device_job, window
+from quhash import first_hit, validate_device_job, window
 
 
 _THREADS = 128
@@ -23,6 +23,10 @@ def source():
          "__global uchar *out, uint count) {\n"
          f"    const size_t item = {index};\n"
          "    if (item >= count) return;"),
+        ("__global uchar *hits) {\n    size_t item = get_global_id(0);",
+         "__global uchar *hits, uint count) {\n"
+         f"    const size_t item = {index};\n"
+         "    if (item >= count) return;"),
     )
     for before, after in changes:
         if code.count(before) != 1:
@@ -36,7 +40,7 @@ def source():
     }
     pattern = r"\b(" + "|".join(tokens) + r")\b"
     code = re.sub(pattern, lambda m: tokens[m[0]], code)
-    if code.count('extern "C" __global__') != 2 or "get_global_id" in code:
+    if code.count('extern "C" __global__') != 3 or "get_global_id" in code:
         raise RuntimeError("Unexpected Quhash kernel layout")
     return code
 
@@ -85,12 +89,14 @@ class CUDA:
             module = cp.RawModule(code=source(), backend="nvrtc", options=("--std=c++17",))
             prepare = module.get_function("prepare")
             self._evaluate = module.get_function("evaluate")
-            # Leave space for seed, work and the largest supported output batch.
-            if self.device.mem_info[0] < job.size + 64 + 65536 * 32:
+            self._search = module.get_function("search")
+            # Leave space for seed, work, target and the largest supported output batch.
+            if self.device.mem_info[0] < job.size + 96 + 65536 * 32:
                 raise ValueError("Insufficient free CUDA memory for this profile")
             import numpy as np
             seed = cp.asarray(np.frombuffer(job.seed, dtype=np.uint8))
             self._work = cp.asarray(np.frombuffer(job.work, dtype=np.uint8))
+            self._target = cp.asarray(np.frombuffer(job.target, dtype=np.uint8))
             self._table = cp.empty(job.size, dtype=cp.uint8)
             rows = 1 << job.log_rows
             for base in range(0, rows, _CHUNK):
@@ -99,13 +105,21 @@ class CUDA:
                         (seed, self._table, cp.uint32(base), cp.uint32(count)))
             cp.cuda.get_current_stream().synchronize()
 
-    def batch(self, first, count):
-        window(first, count)
+    def _run(self, kernel, first, count, width, *extra):
         cp = self._cp
         with self.device:
-            output = cp.empty(32 * count, dtype=cp.uint8)
-            self._evaluate(_grid(count), (_THREADS,), (
+            output = cp.empty(width * count, dtype=cp.uint8)
+            kernel(_grid(count), (_THREADS,), (
                 self._work, self._table, cp.uint32(self.job.log_rows),
-                cp.uint64(first), output, cp.uint32(count)))
-            raw = cp.asnumpy(output, blocking=True).tobytes()
+                cp.uint64(first), *extra, output, cp.uint32(count)))
+            return cp.asnumpy(output, blocking=True).tobytes()
+
+    def batch(self, first, count):
+        window(first, count)
+        raw = self._run(self._evaluate, first, count, 32)
         return [raw[i:i+32] for i in range(0, len(raw), 32)]
+
+    def search(self, first, count):
+        """Check the whole range. Return the first nonce at or below the target, or None."""
+        window(first, count)
+        return first_hit(first, self._run(self._search, first, count, 1, self._target))

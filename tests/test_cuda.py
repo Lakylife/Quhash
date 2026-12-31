@@ -19,7 +19,7 @@ class Adapter(unittest.TestCase):
 
     def test_source_has_cuda_entry_points_and_explicit_width(self):
         code = cuda.source()
-        for name in ("prepare", "evaluate"):
+        for name in ("prepare", "evaluate", "search"):
             self.assertEqual(code.count(f'extern "C" __global__ void {name}('), 1)
         self.assertIn("unsigned long long first", code)
         self.assertNotIn("get_global_id", code)
@@ -55,8 +55,22 @@ class Adapter(unittest.TestCase):
                 cuda.CUDA(job)
         engine = cuda.CUDA.__new__(cuda.CUDA)
         for first, count in [(0, 0), (0, 65537), (-1, 1), (q.MAX, 2), (True, 1), (0, False)]:
-            with self.subTest(first=first, count=count), self.assertRaises(ValueError):
-                engine.batch(first, count)
+            with self.subTest(first=first, count=count):
+                self.assertRaises(ValueError, engine.batch, first, count)
+                self.assertRaises(ValueError, engine.search, first, count)
+
+    def test_search_reads_one_flag_per_nonce(self):
+        engine = cuda.CUDA.__new__(cuda.CUDA)
+        engine.job, engine.device, cp = self.job, MagicMock(), MagicMock()
+        cp.uint32 = cp.uint64 = int
+        engine._cp, engine._work, engine._table, engine._target = cp, "work", "table", "target"
+        engine._search = MagicMock()
+        for flags, expected in [(bytes(130), None), (bytes(129) + b"\1", 10 + 129)]:
+            cp.asnumpy.return_value.tobytes.return_value = flags
+            self.assertEqual(engine.search(10, 130), expected)
+        cp.empty.assert_called_with(130, dtype=cp.uint8)
+        engine._search.assert_called_with(
+            (2,), (128,), ("work", "table", 12, 10, "target", cp.empty.return_value, 130))
 
     @unittest.skipUnless(shutil.which("c++") and os.name == "posix", "POSIX C++17 compiler required")
     def test_shared_body_on_host(self):
@@ -71,11 +85,11 @@ struct Dim { unsigned int x; } blockIdx, blockDim, threadIdx;
 """
         harness = """
 int main() {
-    unsigned char seed[32], work[32];
-    if (std::fread(seed, 1, 32, stdin) != 32 || std::fread(work, 1, 32, stdin) != 32)
-        return 2;
+    unsigned char seed[32], work[32], target[32];
+    if (std::fread(seed, 1, 32, stdin) != 32 || std::fread(work, 1, 32, stdin) != 32 ||
+        std::fread(target, 1, 32, stdin) != 32) return 2;
     constexpr unsigned rows = 4096, pad = 128;
-    static unsigned char table[(rows + pad) * 32], output[(131 + pad) * 32];
+    static unsigned char table[(rows + pad) * 32], output[(131 + pad) * 32], hits[131 + pad];
     blockDim.x = 128;
     // The second launch starts at a nonzero offset. Both have extra threads.
     for (unsigned base = 0; base < rows; base += 2049) {
@@ -89,8 +103,10 @@ int main() {
     for (auto first : starts) {
         for (blockIdx.x = 0; blockIdx.x < 2; ++blockIdx.x)
             for (threadIdx.x = 0; threadIdx.x < blockDim.x; ++threadIdx.x)
-                evaluate(work, table, 12, first, output, 131);
+                evaluate(work, table, 12, first, output, 131),
+                search(work, table, 12, first, target, hits, 131);
         std::fwrite(output, 1, sizeof(output), stdout);
+        std::fwrite(hits, 1, sizeof(hits), stdout);
     }
 }
 """
@@ -98,18 +114,25 @@ int main() {
             binary = Path(temp) / "check"
             subprocess.run(["c++", "-std=c++17", "-O1", "-x", "c++", "-", "-o", str(binary)],
                            input=prelude + cuda.source() + harness, text=True, check=True, timeout=30)
-            output = subprocess.run([str(binary)], input=self.job.seed + self.job.work,
+            # A target near the middle of the digest space gives a mix of flags.
+            target = q.CPU(self.job).batch(0, 1)[0]
+            output = subprocess.run([str(binary)], input=self.job.seed + self.job.work + target,
                                     stdout=subprocess.PIPE, check=True, timeout=15).stdout
         reference = q.CPU(self.job, full=True)
         self.assertTrue(output[:self.job.size] == reference.table, "CUDA source table differs")
         self.assertEqual(output[self.job.size:self.job.size + 4096], bytes(4096))
         offset = self.job.size + 4096
         for first in (0, 2**32-2, q.MAX-130):
-            for row in reference.batch(first, 131):
+            digests = reference.batch(first, 131)
+            for row in digests:
                 self.assertEqual(output[offset:offset+32], row)
                 offset += 32
             self.assertEqual(output[offset:offset+4096], bytes(4096))
             offset += 4096
+            flags = bytes(row <= target for row in digests)
+            self.assertEqual(set(flags), {0, 1})
+            self.assertEqual(output[offset:offset+131+128], flags + bytes(128))
+            offset += 131 + 128
         self.assertEqual(offset, len(output))
 
     @unittest.skipUnless("QUHASH_CUDA_DEVICE" in os.environ, "Set QUHASH_CUDA_DEVICE for NVIDIA hardware")
@@ -123,6 +146,8 @@ int main() {
                 result = engine.batch(first, count)
                 self.assertTrue(all(type(d) is bytes for d in result))
                 self.assertEqual(result, reference.batch(first, count))
+        self.assertIsNone(engine.search(0, 182))
+        self.assertEqual(engine.search(0, 1000), 182)
         # The lab table spans multiple prepare launches on the device.
         lab = q.Job.parse(q.example("lab"))
         self.assertEqual(cuda.CUDA(lab, index).batch(2**32 - 2, 5), q.CPU(lab).batch(2**32 - 2, 5))

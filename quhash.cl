@@ -1,6 +1,6 @@
 // Quhash v1, OpenCL C 1.2. One work item per table row or candidate.
-// prepare supports offsets. evaluate starts at offset zero. Check buffers and
-// nonce ranges on the host. Verify any winning candidate on the CPU.
+// prepare supports offsets. evaluate and search start at offset zero. Check buffers
+// and nonce ranges on the host. Verify any winning candidate on the CPU.
 
 // Standard SHA-256, FIPS 180-4, sections 4.1.2, 4.2.2, 5 and 6.2.
 __constant uint SHA256_K[64] = {
@@ -83,15 +83,13 @@ __kernel void prepare(__global const uchar *seed, __global uchar *table) {
 
 __constant uchar FINAL_PREFIX[] = "Quhash/1/final";
 
-__kernel void evaluate(__global const uchar *work, __global const uchar *table,
-                       uint rows_log2, ulong first, __global uchar *out) {
-    size_t item = get_global_id(0);
-    const ulong nonce = first + (ulong)item;
+// Leave the digest of one nonce in the first 32 bytes of buf.
+static inline void attempt(uchar *buf, __global const uchar *work, __global const uchar *table,
+                           uint rows_log2, uint high, uint low) {
     const uint per_bank = 1U << (rows_log2 - 3);
-    uchar buf[128];
     for (uint i = 0; i < 32; ++i) buf[i] = work[i];
-    put32(buf + 32, (uint)(nonce >> 32));
-    put32(buf + 36, (uint)nonce);
+    put32(buf + 32, high);
+    put32(buf + 36, low);
     sha256_short(buf, 40);
     for (uint pass = 0; pass < 4; ++pass) {
         const uint start = buf[0] & 7U, stride = (buf[1] & 7U) | 1U;
@@ -107,5 +105,26 @@ __kernel void evaluate(__global const uchar *work, __global const uchar *table,
     for (uint i = 0; i < 32; ++i) buf[prefix + i] = work[i];
     for (uint i = 0; i < prefix; ++i) buf[i] = FINAL_PREFIX[i];
     sha256_short(buf, prefix + 64);
+}
+
+__kernel void evaluate(__global const uchar *work, __global const uchar *table,
+                       uint rows_log2, ulong first, __global uchar *out) {
+    size_t item = get_global_id(0);
+    const ulong nonce = first + (ulong)item;
+    uchar buf[128];
+    attempt(buf, work, table, rows_log2, (uint)(nonce >> 32), (uint)nonce);
     for (uint i = 0; i < 32; ++i) out[item*32+i] = buf[i];
+}
+
+// Write 1 for a digest at or below the big-endian target and 0 otherwise.
+__kernel void search(__global const uchar *work, __global const uchar *table,
+                     uint rows_log2, ulong first, __global const uchar *target,
+                     __global uchar *hits) {
+    size_t item = get_global_id(0);
+    const ulong nonce = first + (ulong)item;
+    uchar buf[128];
+    attempt(buf, work, table, rows_log2, (uint)(nonce >> 32), (uint)nonce);
+    uint i = 0;
+    while (i < 31 && buf[i] == target[i]) ++i;
+    hits[item] = buf[i] <= target[i] ? 1 : 0;
 }

@@ -6,6 +6,14 @@ Run these examples from the repository root in a virtual environment. Start with
 
 For direct Python use, construct the job with `quhash.Job.parse(context)`. All three adapters validate the profile, table size, 32-byte inputs and positive target before device discovery. Explicit indices must be nonnegative integers.
 
+## Search on the device
+
+Every adapter offers two calls. `batch()` returns each digest and serves correctness checks. `search()` compares each digest with the target on the device, reads back one byte per nonce and returns the first qualifying nonce or `None`. It always checks the whole range.
+
+`quhash.py solve` uses `search()` in launches of up to 65,536 nonces. Its `--count` can be larger, so one run can search a long range with a single table. The CPU recomputes and verifies the reported nonce.
+
+`quhash.py bench` times `search()` and adds `"timed": "search"` to its result. After each timed launch it compares the reported nonce with the digests of the same range, and three of these digests with the CPU reference. Older device results also timed the conversion of every digest to a Python object. Do not compare them with new ones.
+
 ## OpenCL
 
 Install a suitable OpenCL 1.2 driver and the optional Python bindings. Select an index reported by the [OpenCL backend](../opencl_backend.py).
@@ -14,12 +22,14 @@ Install a suitable OpenCL 1.2 driver and the optional Python bindings. Select an
 python3 -m pip install numpy pyopencl
 python3 quhash.py devices --backend opencl
 python3 quhash.py demo --backend opencl --device 0
-python3 quhash.py bench --backend opencl --device 0 --profile lab --count 2048 --runs 9
+python3 quhash.py bench --backend opencl --device 0 --profile lab --count 65536 --runs 9
 ```
 
 The default selection requires a GPU. An explicit index also permits CPU OpenCL devices. Check the reported device type before interpreting measurements. The `field` profile needs a single allocation of at least 1 GiB in addition to the other buffers.
 
-Threads can share an OpenCL instance. Each `batch()` call holds the instance lock from kernel launch through the blocking readback because both the kernel arguments and the output buffer are shared. The [portable tests](../tests/test_opencl.py) exercise this behavior with a simulated device.
+On a CPU device the backend requests work groups of 64 nonces, because larger driver defaults can slow the kernels several times. A GPU driver keeps its own choice.
+
+Threads can share an OpenCL instance. Each `batch()` or `search()` call holds the instance lock from kernel launch through the blocking readback because both the kernel arguments and the output buffer are shared. The [portable tests](../tests/test_opencl.py) exercise this behavior with a simulated device.
 
 ## Apple Metal
 
@@ -30,7 +40,7 @@ python3 -m pip install pyobjc-framework-Metal
 python3 quhash.py devices --backend metal
 python3 quhash.py demo --backend metal
 QUHASH_METAL_DEVICE=default python3 -B -m unittest -v tests.test_metal
-python3 quhash.py bench --backend metal --profile lab --count 2048 --runs 9
+python3 quhash.py bench --backend metal --profile lab --count 65536 --runs 9
 ```
 
 The [Metal adapter](../gpu/metal.py) splits each 64-bit nonce into two 32-bit words. Its host tests exercise low-word carry, padded dispatches, command failures, memory limits and readback across multiple batches. The driver test also checks the maximum nonce and a batch spanning two dispatches.
@@ -43,7 +53,7 @@ Use an NVIDIA driver, NVRTC, NumPy and a [CuPy package matching the CUDA runtime
 python -m pip install cupy-cuda12x
 python quhash.py devices --backend cuda
 python quhash.py demo --backend cuda --device 0
-python quhash.py bench --backend cuda --device 0 --profile lab --count 2048 --runs 9
+python quhash.py bench --backend cuda --device 0 --profile lab --count 65536 --runs 9
 ```
 
 To exercise the driver tests in PowerShell, run
@@ -53,7 +63,7 @@ $env:QUHASH_CUDA_DEVICE="0"
 python -B -m unittest -v tests.test_cuda
 ```
 
-The [CUDA adapter](../gpu/cuda.py) uses 128 threads per block and explicit bounds for the last block. Its portable host test compares all 4,096 demo rows and 393 candidate digests with Python. The real-device test uses the installed CuPy runtime.
+The [CUDA adapter](../gpu/cuda.py) uses 128 threads per block and explicit bounds for the last block. Its portable host test compares all 4,096 demo rows, 393 candidate digests and their search flags with Python. The real-device test uses the installed CuPy runtime.
 
 ### Compiler check without a GPU
 
@@ -63,7 +73,7 @@ Pass the absolute path to a trusted local [NVRTC library](https://docs.nvidia.co
 python tools/compile_cuda.py /absolute/path/to/libnvrtc.so.12 compute_75 compute_86 compute_90 compute_120
 ```
 
-The tool compiles the adapted source to PTX in memory, confirms both kernel entry points and reports `gpu_executed` as false. NVRTC 12.9 compiled all four targets in the Linux development environment. The Metal arithmetic also passed a C++ host test. Actual NVIDIA execution, Apple Metal compilation and physical GPU performance remain unverified.
+The tool compiles the adapted source to PTX in memory, confirms all three kernel entry points and reports `gpu_executed` as false. NVRTC 12.9 compiled all four targets in the Linux development environment. The Metal arithmetic also passed a C++ host test. Actual NVIDIA execution, Apple Metal compilation and physical GPU performance remain unverified.
 
 ## Build and check the whole project
 

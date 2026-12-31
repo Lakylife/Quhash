@@ -14,6 +14,7 @@ import time
 PROFILES = {"demo": (0, 12), "lab": (1, 18), "field": (2, 25)}
 EPOCH = 4096
 MAX = (1 << 64) - 1
+BATCH = 65536
 LIMIT = 4096
 
 
@@ -126,10 +127,16 @@ def verify(context, proof):
         return False
 
 
-def window(first, count):
+def window(first, count, limit=BATCH):
     require(type(first) is int and type(count) is int and
-            0 <= first <= MAX and 1 <= count <= 65536 and first + count <= MAX + 1,
+            0 <= first <= MAX and 1 <= count <= limit and first + count <= MAX + 1,
             "Invalid nonce range")
+
+
+def first_hit(first, flags):
+    """Locate the first flag set by the device search kernel."""
+    offset = flags.find(1)
+    return None if offset < 0 else first + offset
 
 
 class CPU:
@@ -151,22 +158,32 @@ class CPU:
         return [self.job.digest(n, read) for n in range(first, first + count)]
 
 
-def solve(context, engine, first, count, batch=128):
+def solve(context, engine, first, count, batch=None):
     """Search only with an engine prepared for the supplied context."""
-    window(first, count)
-    require(type(batch) is int and 1 <= batch <= 65536)
+    window(first, count, MAX + 1)
+    # Devices compare digests with the target themselves and need large launches.
+    # Small CPU batches stop soon after a hit.
+    search = getattr(engine, "search", None)
+    if batch is None:
+        batch = BATCH if search else 128
+    require(type(batch) is int and 1 <= batch <= BATCH)
     job = Job.parse(context)
     require(job == engine.job, "Engine job does not match the supplied context")
     stop = first + count
     for start in range(first, stop, batch):
         size = min(batch, stop - start)
-        values = engine.batch(start, size)
-        require(len(values) == size, "Device returned an incomplete batch")
-        for i, value in enumerate(values):
-            if value <= job.target:
-                proof = {"nonce": str(start + i), "digest": value.hex()}
-                require(verify(context, proof), "Result disagrees with the light verifier")
-                return proof
+        if search:
+            nonce = search(start, size)
+            digest = None if nonce is None else job.digest(nonce)
+        else:
+            values = engine.batch(start, size)
+            require(len(values) == size, "Device returned an incomplete batch")
+            nonce, digest = next(((n, value) for n, value in enumerate(values, start)
+                                  if value <= job.target), (None, None))
+        if nonce is not None:
+            proof = {"nonce": str(nonce), "digest": digest.hex()}
+            require(verify(context, proof), "Result disagrees with the light verifier")
+            return proof
     return None
 
 
@@ -243,7 +260,7 @@ def main():
     ctx = load(args.context) if args.action == "solve" else example(args.profile)
     job = Job.parse(ctx)
     first = getattr(args, "first", 0)
-    window(first, args.count)
+    window(first, args.count, BATCH if args.action == "bench" else MAX + 1)
     if args.action == "bench":
         require(1 <= args.runs <= 30, "Choose between 1 and 30 runs")
     t0 = time.perf_counter()
@@ -251,8 +268,13 @@ def main():
     setup = time.perf_counter() - t0
     if args.action == "bench":
         # Warm-up, then time only unique batches. Spot-check outside the timed section.
+        # Time a device's own search. Splitting its digests into Python objects would
+        # take longer than computing them on a fast device.
+        search = getattr(engine, "search", None)
         warm = engine.batch(MAX + 1 - args.count, args.count)
         require(len(warm) == args.count and warm[-1] == job.digest(MAX), "Warm-up failed")
+        if search:
+            search(MAX + 1 - args.count, args.count)
         timings = []
         starts_us = []
         for i in range(args.runs):
@@ -260,14 +282,19 @@ def main():
             # Wall time aligns external meter readings. Measure duration monotonically.
             starts_us.append(time.time_ns() // 1000)
             t0 = time.perf_counter()
-            values = engine.batch(offset, args.count)
+            found = (search or engine.batch)(offset, args.count)
             timings.append(time.perf_counter() - t0)
+            values = engine.batch(offset, args.count) if search else found
             require(len(values) == args.count, "Device returned an incomplete batch")
+            if search:
+                hits = (offset + k for k, value in enumerate(values) if value <= job.target)
+                require(found == next(hits, None), "Search differs from the digests of the same range")
             for k in {0, args.count // 2, args.count - 1}:
                 require(values[k] == job.digest(offset + k), "Result differs from the reference implementation")
         show({"protocol": "Quhash/1", "profile": ctx["profile"], "device": engine.name,
               "table_bytes": 0 if args.backend == "light" else job.size,
               "setup_s": round(setup, 6), "batch_size": args.count,
+              "timed": "search" if search else "digests",
               "sample_start_unix_us": starts_us,
               "samples_s": [round(t, 7) for t in timings],
               "median_attempts_s": round(args.count / median(timings), 2)})

@@ -4,13 +4,21 @@ import io
 import json
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import quhash as q
 
 ADAPTERS = (("opencl", "opencl_backend", "OpenCL"),
             ("cuda", "gpu.cuda", "CUDA"),
             ("metal", "gpu.metal", "Metal"))
+
+
+class Device(q.CPU):
+    """A CPU engine with the search method of a device backend."""
+
+    def search(self, first, count):
+        q.window(first, count)
+        return q.first_hit(first, bytes(d <= self.job.target for d in self.batch(first, count)))
 
 
 class BackendSelection(unittest.TestCase):
@@ -46,6 +54,46 @@ class BackendSelection(unittest.TestCase):
                 engine.assert_called_once_with(q.Job.parse(q.example()), 3)
                 self.assertTrue(result["verified"])
                 self.assertEqual(result["proof"]["nonce"], "182")
+
+    def test_device_search_uses_large_launches(self):
+        ctx = q.example()
+        engine = Device(q.Job.parse(ctx))
+        self.assertEqual(q.solve(ctx, engine, 0, 256)["nonce"], "182")
+        self.assertIsNone(q.solve(ctx, engine, 0, 182))
+        with patch.object(engine, "batch") as batch, patch.object(engine, "search") as search:
+            search.return_value = None
+            self.assertIsNone(q.solve(ctx, engine, 5, 2 * q.BATCH + 1))
+            self.assertEqual(search.call_args_list, [
+                call(5, q.BATCH), call(5 + q.BATCH, q.BATCH), call(5 + 2 * q.BATCH, 1)])
+            search.reset_mock()
+            self.assertIsNone(q.solve(ctx, engine, q.MAX - 2, 3, batch=2))
+            self.assertEqual(search.call_args_list, [call(q.MAX - 2, 2), call(q.MAX, 1)])
+            search.return_value = 181  # Above the target.
+            with self.assertRaisesRegex(ValueError, "light verifier"):
+                q.solve(ctx, engine, 0, 256)
+            batch.assert_not_called()
+            for first, count in [(0, 0), (-1, 1), (q.MAX, 2), (0, True)]:
+                self.assertRaises(ValueError, q.solve, ctx, engine, first, count)
+
+    def test_cpu_search_can_exceed_one_batch(self):
+        ctx = q.example()
+        engine = q.CPU(q.Job.parse(ctx))
+        with patch.object(engine, "batch", side_effect=lambda first, count: [b"\xff" * 32] * count) as batch:
+            self.assertIsNone(q.solve(ctx, engine, 0, q.BATCH + 1))
+            self.assertEqual(batch.call_args_list[0], call(0, 128))
+            self.assertEqual(batch.call_args_list[-1], call(q.BATCH, 1))
+
+    def test_bench_times_and_checks_device_search(self):
+        args = ("bench", "--backend", "opencl", "--count", "300", "--runs", "2")
+        with patch("opencl_backend.OpenCL", side_effect=lambda job, index: Device(job)):
+            self.assertEqual(self.cli(*args)["timed"], "search")
+        self.assertEqual(self.cli("bench", "--backend", "light", "--count", "2")["timed"], "digests")
+        for wrong in (None, 181):
+            engine = Device(q.Job.parse(q.example()))
+            engine.search = Mock(return_value=wrong)
+            with patch("opencl_backend.OpenCL", return_value=engine):
+                with self.assertRaisesRegex(ValueError, "Search differs"):
+                    self.cli(*args)
 
     def test_backend_errors_never_switch_to_cpu(self):
         for backend, module, name in ADAPTERS:

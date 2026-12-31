@@ -22,7 +22,7 @@ class MetalTests(unittest.TestCase):
 
     def test_checked_translation(self):
         shader = metal._adapt(self.source)
-        self.assertEqual(shader.count("[[thread_position_in_grid]]"), 2)
+        self.assertEqual(shader.count("[[thread_position_in_grid]]"), 3)
         self.assertNotRegex(shader, r"\b(ulong|long|size_t|get_global_id)\b")
         for changed in (self.source.replace("ulong first", "uint first"),
                         self.source * 2, self.source + "\n__kernel void unexpected();"):
@@ -38,6 +38,7 @@ class MetalTests(unittest.TestCase):
         engine = object.__new__(metal.Metal)
         for start, n in [(0, 0), (0, 65537), (True, 1), (-1, 1), (q.MAX, 2), (0, 1.0)]:
             self.assertRaises(ValueError, engine.batch, start, n)
+            self.assertRaises(ValueError, engine.search, start, n)
 
     def test_device_and_memory_limits(self):
         api, device = Mock(), Mock()
@@ -79,6 +80,29 @@ class MetalTests(unittest.TestCase):
             self.assertEqual(engine.batch(start, 7), q.CPU(self.job).batch(start, 7))
         self.assertEqual(launches, [(start, 3), (start + 3, 3), (start + 6, 1)])
 
+    def test_search_checks_every_launch(self):
+        engine = object.__new__(metal.Metal)
+        engine.job, engine._lock, engine._objc = self.job, threading.Lock(), Mock()
+        engine._objc.autorelease_pool = nullcontext
+        engine._work, engine._table, engine._output, engine._target = [Mock() for _ in range(4)]
+        engine._search = Mock()
+        flags = {}
+
+        def dispatch(pipeline, buffers, params, count):
+            self.assertIs(pipeline, engine._search)
+            self.assertEqual(buffers, (engine._work, engine._table, engine._output, engine._target))
+            launches.append(struct.unpack("<4I", params))
+            raw = bytes(flags.get(len(launches) - 1, bytes(count)))
+            engine._output.contents().as_buffer.side_effect = lambda size: memoryview(raw)[:size]
+
+        engine._dispatch = dispatch
+        start = (5 << 32) - 2
+        for flags, expected in [({}, None), ({1: b"\0\1\1", 2: b"\1"}, start + 4), ({0: b"\1\0\0"}, start)]:
+            launches = []
+            with self.subTest(flags=flags), patch.object(metal, "_CHUNK", 3):
+                self.assertEqual(engine.search(start, 7), expected)
+                self.assertEqual([row[3] for row in launches], [3, 3, 1])
+
     def test_padded_dispatch_and_command_errors(self):
         engine = object.__new__(metal.Metal)
         engine._queue, engine._objc, engine._mtl = Mock(), Mock(), Mock()
@@ -105,13 +129,14 @@ class MetalTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("c++"), "A C++ compiler is needed for the shader math check")
     def test_shader_math_on_host(self):
-        # Remove only Metal declarations. Both kernel bodies, including nonce carry,
+        # Remove only Metal declarations. All kernel bodies, including nonce carry,
         # offset handling and the padded thread guards, execute as C++ on the host.
         math = metal._adapt(self.source).split("using namespace metal;\n", 1)[1]
         math = re.sub(r"\[\[(?:buffer\(\d+\)|thread_position_in_grid)\]\]", "", math)
         wrapper = """
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 using uint = std::uint32_t;
 using uchar = std::uint8_t;
 #define thread
@@ -135,6 +160,20 @@ int main() {
         for (uint i = 0; i <= 4; ++i) evaluate(work, table, out, params, i);
         for (uint i = 4 * 32; i < sizeof(out); ++i) if (out[i]) return 2;
         for (uint i = 0; i < 4 * 32; ++i) std::printf("%02x", unsigned(out[i]));
+        // Compare with the exact second digest and with its numeric neighbors.
+        for (int change = -1; change <= 1; ++change) {
+            uchar target[32], hits[5] = {9, 9, 9, 9, 9};
+            int carry = change;
+            for (int i = 31; i >= 0; --i) {
+                const int value = out[32 + i] + carry;
+                target[i] = uchar(value);
+                carry = value < 0 ? -1 : value > 255;
+            }
+            for (uint i = 0; i <= 4; ++i) search(work, table, hits, target, params, i);
+            for (uint i = 0; i < 4; ++i)
+                if (hits[i] != (std::memcmp(out + 32 * i, target, 32) <= 0)) return 3;
+            if (hits[1] != (change >= 0) || hits[4] != 9) return 4;
+        }
     }
 }
 """
@@ -160,6 +199,8 @@ int main() {
         for first, count in [(0, 1), (2**32 - 3, 7), (q.MAX - 64, 65), (0, 16385)]:
             self.assertEqual(engine.batch(first, count), cpu.batch(first, count))
         self.assertEqual(q.solve(q.example(), engine, 0, 256)["nonce"], "182")
+        self.assertIsNone(engine.search(0, 182))
+        self.assertEqual(engine.search(0, 16385), 182)
         # The lab table spans multiple prepare launches on the device.
         lab = q.Job.parse(q.example("lab"))
         self.assertEqual(metal.Metal(lab, index).batch(2**32 - 2, 5), q.CPU(lab).batch(2**32 - 2, 5))

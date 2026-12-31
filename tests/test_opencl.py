@@ -44,6 +44,7 @@ class OpenCLTests(unittest.TestCase):
         engine = object.__new__(backend.OpenCL)
         for first, count in [(0, 0), (0, 65537), (-1, 1), (q.MAX, 2), (True, 1), (0, False)]:
             self.assertRaises(ValueError, engine.batch, first, count)
+            self.assertRaises(ValueError, engine.search, first, count)
 
     def test_selection_and_memory_limits_before_allocation(self):
         self.assertEqual(backend.devices()[0]["type"], "GPU")
@@ -89,6 +90,32 @@ class OpenCLTests(unittest.TestCase):
     def test_failed_copy_releases_lock(self):
         engine = backend.OpenCL(self.job)
         self.cl.enqueue_copy.side_effect = self.cl.Error("readback")
-        with self.assertRaisesRegex(RuntimeError, "OpenCL execution failed"):
-            engine.batch(0, 1)
-        self.assertFalse(engine._lock.locked())
+        for call in (engine.batch, engine.search):
+            with self.assertRaisesRegex(RuntimeError, "OpenCL execution failed"):
+                call(0, 1)
+            self.assertFalse(engine._lock.locked())
+
+    def test_search_reads_one_flag_per_nonce(self):
+        engine = backend.OpenCL(self.job)
+        for flags, expected in [(bytes(5), None), (b"\0\0\1\0\1", 102), (b"\1" * 5, 100)]:
+            def copy(queue, host, output, is_blocking):
+                self.assertTrue(engine._lock.locked() and is_blocking)
+                self.assertEqual(len(host), 5)
+                host[:] = flags
+
+            self.cl.enqueue_copy.side_effect = copy
+            self.assertEqual(engine.search(100, 5), expected)
+        engine.find.assert_called_with(engine.queue, (5,), None, engine.work, engine.table,
+                                       self.job.log_rows, 100, engine.target, engine.output)
+
+    def test_only_cpu_devices_use_small_groups(self):
+        self.cl.device_type.CPU, self.cl.device_type.ACCELERATOR = 2, 4
+        kernel = self.cl.Kernel.return_value
+        kernel.get_work_group_info.return_value = 4096
+        self.assertIsNone(backend.OpenCL(self.job)._group(128))
+        kernel.get_work_group_info.assert_not_called()
+        self.device.type = 2
+        engine = backend.OpenCL(self.job, 0)
+        self.assertEqual([engine._group(n) for n in (64, 65536, 1, 65)], [(64,), (64,), None, None])
+        kernel.get_work_group_info.return_value = 1
+        self.assertIsNone(backend.OpenCL(self.job, 0)._group(64))

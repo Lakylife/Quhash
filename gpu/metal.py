@@ -9,6 +9,11 @@ import quhash as q
 _KERNEL = Path(__file__).resolve().parents[1] / "quhash.cl"
 _CHUNK = 16384
 _OUTPUT = _CHUNK * 32
+# Metal passes a 64-bit nonce as two words. Carry into the high word by hand.
+_NONCE = """
+    if (item >= params[3]) return;
+    const uint low = params[1] + item;
+    const uint high = params[2] + uint(low < params[1]);"""
 
 
 def _adapt(source):
@@ -19,6 +24,8 @@ def _adapt(source):
         ("be32(const uchar *src)", "be32(thread const uchar *src)"),
         ("put32(uchar *dst,", "put32(thread uchar *dst,"),
         ("sha256_short(uchar *buf,", "sha256_short(thread uchar *buf,"),
+        ("attempt(uchar *buf, __global const uchar *work, __global const uchar *table,",
+         "attempt(thread uchar *buf, device const uchar *work, device const uchar *table,"),
         ("""__kernel void prepare(__global const uchar *seed, __global uchar *table) {
     size_t index = get_global_id(0);""",
          """kernel void prepare(device const uchar *seed [[buffer(0)]],
@@ -37,19 +44,28 @@ def _adapt(source):
                      device const uchar *table [[buffer(1)]],
                      device uchar *out [[buffer(2)]],
                      constant uint *params [[buffer(3)]],
-                     uint item [[thread_position_in_grid]]) {
-    if (item >= params[3]) return;
-    const uint rows_log2 = params[0];
-    const uint low = params[1] + item;
-    const uint high = params[2] + uint(low < params[1]);"""),
-        ("put32(buf + 32, (uint)(nonce >> 32));", "put32(buf + 32, high);"),
-        ("put32(buf + 36, (uint)nonce);", "put32(buf + 36, low);"),
+                     uint item [[thread_position_in_grid]]) {""" + _NONCE),
+        ("""__kernel void search(__global const uchar *work, __global const uchar *table,
+                     uint rows_log2, ulong first, __global const uchar *target,
+                     __global uchar *hits) {
+    size_t item = get_global_id(0);
+    const ulong nonce = first + (ulong)item;""",
+         """kernel void search(device const uchar *work [[buffer(0)]],
+                   device const uchar *table [[buffer(1)]],
+                   device uchar *hits [[buffer(2)]],
+                   device const uchar *target [[buffer(3)]],
+                   constant uint *params [[buffer(4)]],
+                   uint item [[thread_position_in_grid]]) {""" + _NONCE),
         ("const size_t row =", "const uint row ="),
     )
     for old, new in changes:
         if source.count(old) != 1:
             raise RuntimeError(f"Unexpected quhash.cl interface near {old.splitlines()[0]}")
         source = source.replace(old, new)
+    call = "attempt(buf, work, table, rows_log2, (uint)(nonce >> 32), (uint)nonce);"
+    if source.count(call) != 2:
+        raise RuntimeError("Unexpected quhash.cl nonce arguments")
+    source = source.replace(call, "attempt(buf, work, table, params[0], high, low);")
     if any(token in source for token in ("__kernel", "__constant", "__global", "get_global_id",
                                          "ulong", "size_t")):
         raise RuntimeError("Unsupported OpenCL syntax left in the Metal shader")
@@ -127,11 +143,13 @@ class Metal:
         _needed(library, "Quhash shader library", error)
         prepare = _pipeline(d, library, "prepare")
         self._evaluate = _pipeline(d, library, "evaluate")
+        self._search = _pipeline(d, library, "search")
 
         _check_memory(d, job.size)
         shared = mtl.MTLResourceStorageModeShared
         seed = _needed(d.newBufferWithBytes_length_options_(job.seed, 32, shared), "seed buffer")
         self._work = _needed(d.newBufferWithBytes_length_options_(job.work, 32, shared), "work buffer")
+        self._target = _needed(d.newBufferWithBytes_length_options_(job.target, 32, shared), "target buffer")
         self._table = _needed(d.newBufferWithLength_options_(
             job.size, mtl.MTLResourceStorageModePrivate), "table buffer")
         self._output = _needed(d.newBufferWithLength_options_(_OUTPUT, shared), "output buffer")
@@ -162,18 +180,26 @@ class Metal:
             if command.status() != self._mtl.MTLCommandBufferStatusCompleted:
                 raise RuntimeError(f"Metal command failed | {command.error()}")
 
-    def batch(self, first, count):
-        q.window(first, count)
-        results = []
+    def _run(self, pipeline, first, count, width, *extra):
+        parts = []
         try:
             with self._lock, self._objc.autorelease_pool():
                 for offset in range(0, count, _CHUNK):
                     start, n = first + offset, min(_CHUNK, count - offset)
                     params = struct.pack("<4I", self.job.log_rows, start & 0xFFFFFFFF, start >> 32, n)
-                    self._dispatch(self._evaluate, (self._work, self._table, self._output), params, n)
-                    with self._output.contents().as_buffer(n * 32) as view:
-                        raw = bytes(view)
-                    results.extend(raw[i:i + 32] for i in range(0, n * 32, 32))
+                    self._dispatch(pipeline, (self._work, self._table, self._output, *extra), params, n)
+                    with self._output.contents().as_buffer(n * width) as view:
+                        parts.append(bytes(view))
         except (self._objc.error, AttributeError, TypeError) as exc:
             raise RuntimeError(f"Metal execution failed | {exc}") from exc
-        return results
+        return b"".join(parts)
+
+    def batch(self, first, count):
+        q.window(first, count)
+        raw = self._run(self._evaluate, first, count, 32)
+        return [raw[i:i + 32] for i in range(0, len(raw), 32)]
+
+    def search(self, first, count):
+        """Check the whole range. Return the first nonce at or below the target, or None."""
+        q.window(first, count)
+        return q.first_hit(first, self._run(self._search, first, count, 1, self._target))

@@ -11,6 +11,7 @@ except ImportError:
     cl = np = None
 
 _OUTPUT = 32 * 65536
+_GROUP = 64
 
 
 def _all():
@@ -66,29 +67,50 @@ class OpenCL:
             program = cl.Program(self.ctx, source).build(options=["-cl-std=CL1.2"])
             prepare = cl.Kernel(program, "prepare")
             self.evaluate = cl.Kernel(program, "evaluate")
+            self.find = cl.Kernel(program, "search")
+            # A CPU driver may choose groups so large that private buffers leave the
+            # cache. GPU drivers keep their own choice.
+            limit = cl.kernel_work_group_info.WORK_GROUP_SIZE
+            self._small_groups = _kind(d) == "CPU" and all(
+                kernel.get_work_group_info(limit, d) >= _GROUP
+                for kernel in (prepare, self.evaluate, self.find))
             ro = flags.READ_ONLY | flags.COPY_HOST_PTR
             seed = cl.Buffer(self.ctx, ro, hostbuf=job.seed)
             self.work = cl.Buffer(self.ctx, ro, hostbuf=job.work)
+            self.target = cl.Buffer(self.ctx, ro, hostbuf=job.target)
             self.table = cl.Buffer(self.ctx, flags.READ_WRITE, job.size)
             self.output = cl.Buffer(self.ctx, flags.WRITE_ONLY, _OUTPUT)
             rows = 1 << job.log_rows
             # Keep each launch short even for a slow display device.
             chunk = min(rows, 32768)
             for base in range(0, rows, chunk):
-                prepare(self.queue, (chunk,), None, seed, self.table, global_offset=(base,))
+                prepare(self.queue, (chunk,), self._group(chunk), seed, self.table,
+                        global_offset=(base,))
             self.queue.finish()
         except cl.Error as e:
             raise RuntimeError(f"OpenCL setup failed | {e}") from e
 
-    def batch(self, first, count):
-        q.window(first, count)
-        out = bytearray(count * 32)
+    def _group(self, count):
+        return (_GROUP,) if self._small_groups and count % _GROUP == 0 else None
+
+    def _run(self, kernel, first, count, width, *extra):
+        out = bytearray(count * width)
         try:
-            # The kernel's arguments and output buffer are shared by all callers.
+            # Kernel arguments and the output buffer are shared by all callers.
             with self._lock:
-                self.evaluate(self.queue, (count,), None, self.work, self.table,
-                              np.uint32(self.job.log_rows), np.uint64(first), self.output)
+                kernel(self.queue, (count,), self._group(count), self.work, self.table,
+                       np.uint32(self.job.log_rows), np.uint64(first), *extra, self.output)
                 cl.enqueue_copy(self.queue, out, self.output, is_blocking=True)
         except cl.Error as e:
             raise RuntimeError(f"OpenCL execution failed | {e}") from e
+        return out
+
+    def batch(self, first, count):
+        q.window(first, count)
+        out = self._run(self.evaluate, first, count, 32)
         return [bytes(out[i:i+32]) for i in range(0, len(out), 32)]
+
+    def search(self, first, count):
+        """Check the whole range. Return the first nonce at or below the target, or None."""
+        q.window(first, count)
+        return q.first_hit(first, self._run(self.find, first, count, 1, self.target))

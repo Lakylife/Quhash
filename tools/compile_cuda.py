@@ -1,4 +1,4 @@
-"""Compile the two Quhash kernels to PTX with a local NVRTC library. No GPU launches."""
+"""Compile the three Quhash kernels to PTX with a local NVRTC library. No GPU launches."""
 import argparse
 import ctypes as c
 import json
@@ -63,7 +63,7 @@ def compile_target(lib, kernel, target):
             raise RuntimeError(f"{target} failed with status {status}\n{log.decode(errors='replace')}")
         ptx = read_output(program, lib.nvrtcGetPTXSize, lib.nvrtcGetPTX)
         entries = re.findall(rb"\.entry\s+(\w+)\s*\(", ptx)
-        if set(entries) != {b"prepare", b"evaluate"}:
+        if set(entries) != {b"prepare", b"evaluate", b"search"}:
             raise RuntimeError(f"Unexpected kernel entry points for {target}")
         return dict(target=target, ptx_bytes=len(ptx), entries=sorted(e.decode() for e in entries))
     finally:
