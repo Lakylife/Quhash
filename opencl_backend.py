@@ -1,4 +1,7 @@
-"""Optional OpenCL 1.2 backend. No network, persistence or background tasks."""
+"""Optional OpenCL 1.2 backend. No network or background tasks.
+
+PyOpenCL and the driver may cache compiled kernels in the user's cache directory.
+"""
 from pathlib import Path
 import threading
 

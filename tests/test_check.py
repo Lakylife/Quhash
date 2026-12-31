@@ -1,8 +1,26 @@
 """Verify the build checker's skip policy without requiring hardware."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from tools import check
+
+
+class PackageTests(unittest.TestCase):
+    def test_installed_packages_cannot_replace_project_modules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("benchmarks", "gpu", "native", "tools"):
+                (Path(tmp) / name).mkdir()
+                (Path(tmp) / name / "__init__.py").touch()
+            program = "import benchmarks.energy, gpu.cuda, gpu.metal, native.runner, tools.check"
+            result = subprocess.run([sys.executable, "-B", "-c", program], cwd=check.ROOT,
+                                    env=dict(os.environ, PYTHONPATH=tmp),
+                                    capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class CoverageTests(unittest.TestCase):
