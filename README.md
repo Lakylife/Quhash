@@ -91,14 +91,15 @@ Each rate is the median of nine batches of 65,536 attempts.
 | --- | --- | --- | ---: | ---: |
 | NVIDIA GeForce GTX 1050 Ti | CUDA | `lab`, 8 MiB | 1.27 s | 2,612,057 |
 | NVIDIA GeForce GTX 1050 Ti | CUDA | `field`, 1 GiB | 6.21 s | 2,471,434 |
-| NVIDIA GeForce GTX 1050 Ti | OpenCL | `lab`, 8 MiB | 1.02 s | 2,581,713 |
+| NVIDIA GeForce GTX 1050 Ti | OpenCL | `lab`, 8 MiB | 0.59 s | 2,614,016 |
+| NVIDIA GeForce GTX 1050 Ti | OpenCL | `field`, 1 GiB | 9.04 s | 2,483,657 |
 | AMD Radeon Pro 555X | Metal | `lab`, 8 MiB | 0.25 s | 2,280,592 |
 | AMD Radeon Pro 555X | Metal | `field`, 1 GiB | 6.81 s | 2,238,262 |
 | Intel Core i3-8100 | C++ | `field`, 1 GiB | 144.97 s | 52,433 |
 
 The C++ benchmark computes attempts on one thread. Its figures are indicative because the processor did not hold a constant speed.
 
-CUDA, OpenCL and Metal matched the CPU reference on these GPUs. OpenCL could not run `field` on the GTX 1050 Ti because the card permits 64 KiB less in one allocation than the table needs. See the [recorded results](docs/results.md) for the conditions and raw data.
+CUDA, OpenCL and Metal matched the CPU reference on these GPUs. On the GTX 1050 Ti, OpenCL divides the `field` table between four buffers because the card permits 64 KiB less in one allocation than the table needs. See the [recorded results](docs/results.md) for the conditions and raw data.
 
 ## License
 
