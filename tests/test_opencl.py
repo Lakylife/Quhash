@@ -122,8 +122,33 @@ class OpenCLTests(unittest.TestCase):
 
             self.cl.enqueue_copy.side_effect = copy
             self.assertEqual(engine.search(100, 5), expected)
-        engine.find.assert_called_with(engine.queue, (5,), None, engine.work, engine.table,
+        engine.find.assert_called_with(engine.queue, (5,), None, engine.work, *engine.tables,
                                        self.job.log_rows, 100, engine.target, engine.output)
+
+    def test_table_splits_above_the_allocation_limit(self):
+        # A 4 GB card can permit slightly less than the 1 GiB field table in one buffer.
+        self.assertEqual([backend._parts(1 << 30, n) for n in (1 << 30, (1 << 30) - 65536)], [1, 4])
+        lab = q.Job.parse(q.example("lab"))
+        self.cl.Buffer.side_effect = lambda *args, **options: SimpleNamespace(size=args[2:])
+        prepare = self.cl.Kernel.return_value
+        for limit, parts in [(lab.size, 1), (lab.size - 65536, 4)]:
+            with self.subTest(parts=parts):
+                prepare.reset_mock()
+                self.device.max_mem_alloc_size = limit
+                engine = backend.OpenCL(lab)
+                self.assertEqual([t.size for t in engine.tables], [(lab.size // parts,)] * parts)
+                self.assertEqual(
+                    [(c.kwargs["global_offset"], c.args[1], c.args[4]) for c in prepare.call_args_list],
+                    [((n * 32768,), (32768,), engine.tables[n * parts // 8]) for n in range(8)])
+                self.assertEqual("table3" in self.cl.Program.call_args.args[1], parts == 4)
+        self.device.max_mem_alloc_size = lab.size // 4 - 1
+        self.assertRaisesRegex(ValueError, "memory", backend.OpenCL, lab)
+
+    def test_split_rejects_an_unknown_kernel(self):
+        source = Path(backend.__file__).with_name("quhash.cl").read_text(encoding="utf-8")
+        for changed in (source * 2, source.replace("bank * per_bank", "per_bank * bank"),
+                        backend._split(source, 1024)):
+            self.assertRaises(RuntimeError, backend._split, changed, 1024)
 
     def test_only_cpu_devices_use_small_groups(self):
         self.cl.device_type.CPU, self.cl.device_type.ACCELERATOR = 2, 4

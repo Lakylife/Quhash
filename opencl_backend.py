@@ -18,6 +18,7 @@ except ImportError as error:
 
 _OUTPUT = 32 * 65536
 _GROUP = 64
+_PARTS = 4
 
 
 def _all():
@@ -56,11 +57,39 @@ def _pick(index):
     return pool[index]
 
 
+def _parts(size, limit):
+    """Keep the table in one buffer if the device permits it. Otherwise use four."""
+    return 1 if size <= limit else _PARTS
+
+
+def _split(source, part_rows):
+    """Spread the table over four buffers. Each one holds two of the eight banks."""
+    changes = (
+        ("__global const uchar *table",
+         ", ".join(f"__global const uchar *table{n}" for n in range(_PARTS)), 3),
+        ("attempt(buf, work, table,", "attempt(buf, work, table0, table1, table2, table3,", 2),
+        ("const size_t row = bank * per_bank +",
+         "__global const uchar *part = bank < 4 ? (bank < 2 ? table0 : table1)\n"
+         "                                                  : (bank < 6 ? table2 : table3);\n"
+         "            const size_t row = (bank & 1U) * per_bank +", 1),
+        ("table[32*row+i]", "part[32*row+i]", 1),
+        ("table[32*index + i]", f"table[32*(index % {part_rows}U) + i]", 1),
+    )
+    for before, after, count in changes:
+        if source.count(before) != count:
+            raise RuntimeError("Unexpected Quhash kernel layout")
+        source = source.replace(before, after)
+    return source
+
+
 class OpenCL:
     def __init__(self, job, index=None):
         q.validate_device_job(job)
         d = _pick(index)
-        if max(job.size, _OUTPUT) > d.max_mem_alloc_size or job.size + (4 << 20) > d.global_mem_size:
+        parts = _parts(job.size, d.max_mem_alloc_size)
+        part_rows = (1 << job.log_rows) // parts
+        if (max(32 * part_rows, _OUTPUT) > d.max_mem_alloc_size
+                or job.size + (4 << 20) > d.global_mem_size):
             raise ValueError("Profile exceeds the device memory or single allocation limit")
         self.job = job
         self.name = f"{_kind(d)} / {d.name.strip()} / {d.driver_version}"
@@ -70,6 +99,8 @@ class OpenCL:
             self.ctx = cl.Context([d])
             self.queue = cl.CommandQueue(self.ctx)
             source = Path(__file__).with_name("quhash.cl").read_text(encoding="utf-8")
+            if parts > 1:
+                source = _split(source, part_rows)
             program = cl.Program(self.ctx, source).build(options=["-cl-std=CL1.2"])
             prepare = cl.Kernel(program, "prepare")
             self.evaluate = cl.Kernel(program, "evaluate")
@@ -84,14 +115,13 @@ class OpenCL:
             seed = cl.Buffer(self.ctx, ro, hostbuf=job.seed)
             self.work = cl.Buffer(self.ctx, ro, hostbuf=job.work)
             self.target = cl.Buffer(self.ctx, ro, hostbuf=job.target)
-            self.table = cl.Buffer(self.ctx, flags.READ_WRITE, job.size)
+            self.tables = [cl.Buffer(self.ctx, flags.READ_WRITE, 32 * part_rows) for _ in range(parts)]
             self.output = cl.Buffer(self.ctx, flags.WRITE_ONLY, _OUTPUT)
-            rows = 1 << job.log_rows
             # Keep each launch short even for a slow display device.
-            chunk = min(rows, 32768)
-            for base in range(0, rows, chunk):
-                prepare(self.queue, (chunk,), self._group(chunk), seed, self.table,
-                        global_offset=(base,))
+            chunk = min(part_rows, 32768)
+            for base in range(0, 1 << job.log_rows, chunk):
+                prepare(self.queue, (chunk,), self._group(chunk), seed,
+                        self.tables[base // part_rows], global_offset=(base,))
             self.queue.finish()
         except cl.Error as e:
             raise RuntimeError(f"OpenCL setup failed | {e}") from e
@@ -104,7 +134,7 @@ class OpenCL:
         try:
             # Kernel arguments and the output buffer are shared by all callers.
             with self._lock:
-                kernel(self.queue, (count,), self._group(count), self.work, self.table,
+                kernel(self.queue, (count,), self._group(count), self.work, *self.tables,
                        np.uint32(self.job.log_rows), np.uint64(first), *extra, self.output)
                 cl.enqueue_copy(self.queue, out, self.output, is_blocking=True)
         except cl.Error as e:

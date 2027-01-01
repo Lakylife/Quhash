@@ -173,3 +173,11 @@ class Reference(unittest.TestCase):
         # A lab table spans multiple prepare launches with nonzero offsets.
         lab = q.Job.parse(q.example("lab"))
         self.assertEqual(OpenCL(lab, index).batch(2**32 - 2, 5), q.CPU(lab).batch(2**32 - 2, 5))
+        # Repeat with the table in four buffers, as on a device with a low allocation limit.
+        with patch("opencl_backend._parts", return_value=4):
+            engine, lab_engine = OpenCL(self.job, index), OpenCL(lab, index)
+        for start in [0,2**32-32,q.MAX-63]:
+            self.assertEqual(engine.batch(start,64), self.cpu.batch(start,64))
+            self.assertEqual(lab_engine.batch(start,64), q.CPU(lab).batch(start,64))
+        self.assertIsNone(engine.search(0,182))
+        self.assertEqual(engine.search(0,65536),182)

@@ -25,7 +25,7 @@ python3 quhash.py demo --backend opencl --device 0
 python3 quhash.py bench --backend opencl --device 0 --profile lab --count 65536 --runs 9
 ```
 
-The default selection requires a GPU. An explicit index also permits CPU OpenCL devices. Check the reported device type before interpreting measurements. The `field` profile needs a single allocation of at least 1 GiB in addition to the other buffers. A GeForce GTX 1050 Ti with 4 GB permits 64 KiB less than that.
+The default selection requires a GPU. An explicit index also permits CPU OpenCL devices. Check the reported device type before interpreting measurements. The `field` table takes 1 GiB in addition to the other buffers. If the device permits less than the table size in one allocation, the backend divides the table between four buffers. A GeForce GTX 1050 Ti with 4 GB needs this for `field`.
 
 On a CPU device the backend requests work groups of 64 nonces, because larger driver defaults can slow the kernels several times. A GPU driver keeps its own choice.
 
