@@ -32,11 +32,11 @@ If they disagree, `solve` raises `ValueError` before the first batch. A return v
 The npm package contains only the verifier. It has no dependencies and requires Node.js 20 or later.
 
 ```sh
-npm install quhash
+npm install @lakylife/quhash
 ```
 
 ```js
-import { digest, verify } from 'quhash';
+import { digest, verify } from '@lakylife/quhash';
 
 // Build the context yourself. Only the proof comes from the other party.
 if (!verify(context, proof)) throw new Error('Invalid proof');
@@ -44,7 +44,7 @@ if (!verify(context, proof)) throw new Error('Invalid proof');
 
 `verify` returns `false` for malformed input. `digest(context, nonce)` takes the nonce as a decimal string and returns 64 hexadecimal digits. It throws a `TypeError` for invalid input.
 
-To check two files from a terminal, run `npx quhash context.json proof.json`.
+To check two files from a terminal, run `npx @lakylife/quhash context.json proof.json`.
 
 ## Choose an implementation
 

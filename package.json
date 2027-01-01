@@ -1,5 +1,5 @@
 {
-  "name": "quhash",
+  "name": "@lakylife/quhash",
   "version": "0.8.0",
   "description": "Experimental verifier for Quhash/1 proof-of-work proofs in Node.js",
   "keywords": ["proof-of-work", "pow", "sha256", "verifier"],
@@ -17,6 +17,9 @@
     "quhash-verify": "verify.mjs"
   },
   "files": ["verify.mjs"],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=20"
   }
