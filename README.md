@@ -85,17 +85,20 @@ Hardware fairness, resistance to specialized devices and post-quantum security r
 
 ## Results on real hardware
 
-All rates below come from one Intel iMac, measured on 31 December 2026. Each is the median of nine batches of 65,536 attempts.
+Each rate is the median of nine batches of 65,536 attempts.
 
 | Device | Backend | Profile | Table preparation | Attempts per second |
 | --- | --- | --- | ---: | ---: |
+| NVIDIA GeForce GTX 1050 Ti | CUDA | `lab`, 8 MiB | — | 2,612,000 |
+| NVIDIA GeForce GTX 1050 Ti | CUDA | `field`, 1 GiB | — | 2,471,000 |
+| NVIDIA GeForce GTX 1050 Ti | OpenCL | `lab`, 8 MiB | — | 2,582,000 |
 | AMD Radeon Pro 555X | Metal | `lab`, 8 MiB | 0.25 s | 2,280,592 |
 | AMD Radeon Pro 555X | Metal | `field`, 1 GiB | 6.81 s | 2,238,262 |
 | Intel Core i3-8100 | C++ | `field`, 1 GiB | 144.97 s | 52,433 |
 
-The C++ benchmark computes attempts on one thread. Its figures are indicative because the processor did not hold a constant speed.
+The NVIDIA rates are rounded to the nearest thousand, and their preparation times are not listed yet. The C++ benchmark computes attempts on one thread. Its figures are indicative because the processor did not hold a constant speed.
 
-The complete project check passed on the same computer, including the Metal device test. The CUDA and OpenCL backends have not run on a physical GPU yet. See the [recorded results](docs/results.md) for the conditions and raw data.
+CUDA, OpenCL and Metal matched the CPU reference on these GPUs. OpenCL could not run `field` on the GTX 1050 Ti because the card permits 64 KiB less in one allocation than the table needs. See the [recorded results](docs/results.md) for the conditions and raw data.
 
 ## License
 

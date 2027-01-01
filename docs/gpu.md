@@ -25,7 +25,7 @@ python3 quhash.py demo --backend opencl --device 0
 python3 quhash.py bench --backend opencl --device 0 --profile lab --count 65536 --runs 9
 ```
 
-The default selection requires a GPU. An explicit index also permits CPU OpenCL devices. Check the reported device type before interpreting measurements. The `field` profile needs a single allocation of at least 1 GiB in addition to the other buffers.
+The default selection requires a GPU. An explicit index also permits CPU OpenCL devices. Check the reported device type before interpreting measurements. The `field` profile needs a single allocation of at least 1 GiB in addition to the other buffers. A GeForce GTX 1050 Ti with 4 GB permits 64 KiB less than that.
 
 On a CPU device the backend requests work groups of 64 nonces, because larger driver defaults can slow the kernels several times. A GPU driver keeps its own choice.
 
@@ -73,7 +73,7 @@ Pass the absolute path to a trusted local [NVRTC library](https://docs.nvidia.co
 python tools/compile_cuda.py /absolute/path/to/libnvrtc.so.12 compute_75 compute_86 compute_90 compute_120
 ```
 
-The tool compiles the adapted source to PTX in memory, confirms all three kernel entry points and reports `gpu_executed` as false. NVRTC 12.9 compiled all four targets and `compute_61` in the Linux development environment. Actual NVIDIA execution remains unverified. The Metal backend passed its device test on an AMD GPU. See the [recorded results](results.md).
+The tool compiles the adapted source to PTX in memory, confirms all three kernel entry points and reports `gpu_executed` as false. NVRTC 12.9 compiled all four targets and `compute_61` in the Linux development environment. The CUDA backend also passed its device test on a GeForce GTX 1050 Ti. See the [recorded results](results.md) for all three backends.
 
 ## Build and check the whole project
 
